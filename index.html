@@ -3,6 +3,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="zarrscrape AGU26">
+<link rel="manifest" href="manifest.json"><link rel="apple-touch-icon" href="icon-192.png">
 <title>zarrscrape demo · AGU26 · Banner Summit snow depth</title><link rel="icon" href="data:,">
 <style>
 :root{color-scheme:dark;--bg:#081216;--panel:#0d1a1ef2;--line:#293c40;--ink:#edf3ec;--muted:#a2b5b5;--accent:#a6e2cc;--pin:#e5c243;--pt:#ff8a5c;--mono:Consolas,"SFMono-Regular",Menlo,monospace;--sans:"Segoe UI",-apple-system,system-ui,Arial,sans-serif}
@@ -19,6 +20,8 @@ canvas{display:block;width:100%;height:100%;cursor:grab;touch-action:none}canvas
 .ramp{height:12px;border:1px solid var(--line);border-radius:2px}.ticks{display:flex;justify-content:space-between;font:12px var(--mono);color:var(--muted);margin-top:3px}
 #legendchip .note{font-size:12px;color:var(--muted);margin-top:3px}
 #fps{right:calc(12px + env(safe-area-inset-right));top:calc(72px + env(safe-area-inset-top));font:12.5px var(--mono);color:var(--accent);padding:5px 8px;text-align:right}
+#fs-button{position:absolute;right:calc(72px + env(safe-area-inset-right));top:calc(12px + env(safe-area-inset-top));width:52px;height:52px;border-radius:8px;font-size:22px;text-align:center;padding:0;background:#081216e0;color:var(--ink);border:1px solid var(--line);z-index:5}
+.row.wrap{flex-wrap:wrap}.row.wrap button{flex:1 0 22%;padding:8px 4px}
 #menu-button{position:absolute;right:calc(12px + env(safe-area-inset-right));top:calc(12px + env(safe-area-inset-top));width:52px;height:52px;border-radius:8px;font-size:24px;text-align:center;padding:0;background:#081216e0;color:var(--ink);border:1px solid var(--line);z-index:5}
 #menu{position:fixed;z-index:4;background:var(--panel);border-left:1px solid var(--line);overflow:auto;-webkit-overflow-scrolling:touch;transition:transform .25s ease;
   top:0;right:0;bottom:0;width:min(390px,92vw);transform:translateX(105%);
@@ -53,6 +56,7 @@ p.note{color:var(--muted);font-size:12.5px;margin:8px 0 0}
   <div class="chip" id="fps">fps</div>
   <div id="err"></div>
 </div>
+<button id="fs-button" aria-label="Full screen" hidden>⛶</button>
 <button id="menu-button" aria-label="Menu" aria-expanded="false">☰</button>
 <aside id="menu">
   <p class="eyebrow">zarrscrape demo · AGU26 · H31W</p>
@@ -61,6 +65,8 @@ p.note{color:var(--muted);font-size:12.5px;margin:8px 0 0}
   <h2>Winter</h2><div class="row" id="dates"></div>
   <h2>Map</h2><div class="stack" id="maps"></div>
   <h2>Show</h2><div class="row"><button id="view-depth" aria-pressed="true">Snow depth</button><button id="view-error" aria-pressed="false">Minus LiDAR</button></div>
+  <h2>Resolution</h2><div class="row wrap" id="res"></div>
+  <p class="note" id="res-note"></p>
   <p class="note" id="model-text"></p>
   <h2 id="score-title">Scores</h2><table id="scores"></table>
   <p class="note" id="points-note"></p>
@@ -69,6 +75,7 @@ p.note{color:var(--muted);font-size:12.5px;margin:8px 0 0}
   <div class="row" style="margin-top:6px"><button id="reset">Reset view</button><button id="spin-test">FPS test (5 s spin)</button></div>
   <p class="note" id="fps-result"></p>
   <p class="note">One finger: turn and tilt · two fingers: move, pinch to zoom, twist to turn.</p>
+  <p class="note">Full screen on iPad: Share → Add to Home Screen, then open it from the icon.</p>
   <p class="note" id="offline">Offline copy: checking…</p>
   <p class="note" id="status"></p>
   <p class="note">Anant Gahlaut, Ibrahim Alabi, Hans-Peter Marshall · Boise State University · CryoGARS</p>
@@ -226,7 +233,7 @@ function buildMesh(get, nx, nz, cell, ox, oz, skirt){     // skirt: null, or whi
 }
 function freeMesh(m){ if (!m) return; gl.deleteVertexArray(m.vao); gl.deleteBuffer(m.vb); gl.deleteBuffer(m.ib); }
 
-// Every layer of this store is 30 m and is drawn on the 30 m elevation.
+// The ground is the elevation pyramid (3 m when zoomed in); the colour layers are 30 m, LiDAR 2021 down to 3 m.
 const grounds = new Map(); let ground = null, coarseGrid = null;
 const cover = gl.createTexture();
 async function prepareGround(E){
@@ -316,7 +323,7 @@ function tilesInView(lv, limit, ring = 0){
 }
 let groundDraw = [];
 function update(){
-  const i = pickLevel(layer, 0.9), t = levelTex(layer, i), tiles = tilesInView(layer.levels[i], MAX_COLOUR_TILES);
+  const i = levelFor(layer), t = levelTex(layer, i), tiles = tilesInView(layer.levels[i], MAX_COLOUR_TILES);
   for (const q of tiles){ const name = q.r + "." + q.c; if (!t.asked.has(name)){ t.asked.add(name);
     enqueue(t.path + "/" + name, q.d, d => putChunk(t.tex, t.shape, q.r, q.c, d)); } }
   stats.level = i; stats.cell = layer.levels[i].cell_m; stats.inView = tiles.length; layer._cur = t;
@@ -356,8 +363,9 @@ function placePins(M){
   pinEls.forEach((e, i) => {
     const p = list[i]; if (!p){ e.hidden = true; return; }
     e.className = "pin " + p.cls; e.firstChild.innerHTML = p.html;
-    const G = coarseGrid, h = G.h[p.row * G.W + p.col], ground_m = h === h ? h : p.ground;
-    const v = [(p.col + 0.5) * G.cell - extent[0] / 2, (ground_m - hMin) * EXAG, (p.row + 0.5) * G.cell - extent[1] / 2, 1];
+    const G = coarseGrid, xm = (p.col + 0.5) * site.cell_m, zm = (p.row + 0.5) * site.cell_m;
+    const h = G.h[Math.min(G.H - 1, Math.floor(zm / G.cell)) * G.W + Math.min(G.W - 1, Math.floor(xm / G.cell))], ground_m = h === h ? h : p.ground;
+    const v = [xm - extent[0] / 2, (ground_m - hMin) * EXAG, zm - extent[1] / 2, 1];
     const clip = [0, 0, 0, 0]; for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) clip[r] += M[k * 4 + r] * v[k];
     if (clip[3] <= 0){ e.hidden = true; return; }
     const x = (clip[0] / clip[3] + 1) / 2 * canvas.clientWidth, y = (1 - clip[1] / clip[3]) / 2 * canvas.clientHeight;
@@ -373,8 +381,9 @@ function frameMark(){ const now = performance.now(); frames.push(now); if (spin)
 setInterval(() => {
   const now = performance.now(); while (frames.length && frames[0] < now - 1000) frames.shift();
   if (spin || now < holdUntil) return;      // keep the spin test result on screen for a few seconds
-  if (frames.length > 1){ lastFps = frames.length; $("fps").textContent = `${frames.length} fps`; }
-  else $("fps").textContent = lastFps ? `${lastFps} fps · idle` : "idle";
+  const res = stats.cell ? ` · ${stats.cell} m · ${state.res === "auto" ? "auto" : "fixed"}` : "";
+  if (frames.length > 1){ lastFps = frames.length; $("fps").textContent = `${frames.length} fps${res}`; }
+  else $("fps").textContent = (lastFps ? `${lastFps} fps · idle` : "idle") + res;
   stats.fps = frames.length; }, 250);
 function startSpin(){ setMenu(false); spin = {until: performance.now() + 5000, times: []}; $("fps").textContent = "spin test…"; dirty = true; }
 function finishSpin(){
@@ -415,10 +424,11 @@ function draw(){
 }
 
 /* ---------- what is shown: winter x map x (snow depth or minus LiDAR) ---------- */
-const state = {date: null, model: "points3", view: "depth"};
+const state = {date: null, model: "points3", view: "depth", res: "auto"};
 const SHORT = {terrain: "terrain only", snotel: "+ SNOTEL", points3: "+ 3 points"};
 const dateInfo = () => site.dates.find(d => d.date === state.date);
 const signed = v => (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v).toFixed(2);
+const pct = v => (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v).toFixed(0) + "%";
 function layerKey(){
   if (state.model === "lidar") return "lidar_" + state.date;
   if (state.model === "elevation") return "elevation";
@@ -458,7 +468,7 @@ function refreshUI(){
   if (M){
     const s = D.scores[state.model];
     $("what").textContent = M.label + (state.view === "error" ? " · minus LiDAR" : "");
-    $("score").innerHTML = `<span>RMSE</span> ${s.rmse_m.toFixed(2)} m · <span>bias</span> ${signed(s.bias_m)} m · <span>corr</span> ${s.correlation.toFixed(2)}`;
+    $("score").innerHTML = `<span>RMSE</span> ${s.rmse_m.toFixed(2)} m · <span>bias</span> ${signed(s.bias_m)} m · <span>volume</span> ${pct(s.volume_error_pct)} · <span>corr</span> ${s.correlation.toFixed(2)}`;
     $("model-text").textContent = M.text;
   } else if (state.model === "lidar"){
     $("what").textContent = "LiDAR snow depth (measured)";
@@ -466,14 +476,15 @@ function refreshUI(){
     $("model-text").textContent = "Airborne LiDAR snow depth averaged to 30 m: what every model is scored against.";
   } else { $("what").textContent = "Elevation"; $("score").textContent = ""; $("model-text").textContent = ""; }
   $("score-title").textContent = `Scores · ${D.label} · whole site`;
-  let rows = "<tr><th>forest</th><th>RMSE m</th><th>bias m</th><th>corr</th></tr>";
+  let rows = "<tr><th>forest</th><th>RMSE m</th><th>bias m</th><th>vol</th><th>corr</th></tr>";
   for (const m of site.models){ const s = D.scores[m.model];
-    rows += `<tr class="${m.model === state.model ? "on" : ""}"><td>${SHORT[m.model] || m.label}</td><td>${s.rmse_m.toFixed(2)}</td><td>${signed(s.bias_m)}</td><td>${s.correlation.toFixed(2)}</td></tr>`; }
+    rows += `<tr class="${m.model === state.model ? "on" : ""}"><td>${SHORT[m.model] || m.label}</td><td>${s.rmse_m.toFixed(2)}</td><td>${signed(s.bias_m)}</td><td>${pct(s.volume_error_pct)}</td><td>${s.correlation.toFixed(2)}</td></tr>`; }
   $("scores").innerHTML = rows;
   const P = D.points3;
   $("points-note").textContent = `3 points: one LiDAR cell in each of 3 elevation bands. The map shows a typical draw `
     + `(the median of 100 random draws scores RMSE ${P.median_of_100_draws_rmse_m.toFixed(2)} m on cells away from the points).`;
   $("points-toggle").disabled = state.model !== "points3";
+  resolutionButtons();
   dirty = true;
 }
 function makeButton(text, data, onclick){
@@ -490,12 +501,47 @@ function buildUI(){
   $("view-error").onclick = () => { state.view = "error"; show().catch(fail); };
 }
 
+/* ---------- resolution: automatic (finer when zoomed in) or one fixed cell size ---------- */
+function levelFor(L){
+  if (state.res === "auto") return pickLevel(L, 0.9);
+  let best = 0, gap = Infinity;
+  L.levels.forEach((lv, i) => { const d = Math.abs(Math.log(lv.cell_m / state.res)); if (d < gap){ gap = d; best = i; } });
+  return best;
+}
+function resolutionButtons(){
+  const box = $("res"); box.innerHTML = "";
+  if (!layer) return;
+  const shown = layer.levels[levelFor(layer)].cell_m;
+  const auto = document.createElement("button"); auto.textContent = "Auto"; auto.dataset.res = "auto";
+  auto.setAttribute("aria-pressed", String(state.res === "auto")); auto.onclick = () => { state.res = "auto"; refreshUI(); };
+  box.appendChild(auto);
+  for (const lv of layer.levels){
+    const b = document.createElement("button"); b.textContent = lv.cell_m + " m"; b.dataset.res = String(lv.cell_m);
+    b.setAttribute("aria-pressed", String(state.res !== "auto" && lv.cell_m === shown)); b.onclick = () => { state.res = lv.cell_m; refreshUI(); };
+    box.appendChild(b);
+  }
+  $("res-note").textContent = state.res === "auto" ? "Auto: coarser cells when zoomed out, finer when zoomed in." : `Fixed: always ${shown} m cells.`
+    + (layer.kind === "lidar" && layer.levels.length < 5 ? " (3 m LiDAR exists for 15 Mar 2021.)" : "");
+}
+
 /* ---------- touch, pen and mouse ---------- */
 // one finger (or left mouse): turn and tilt · two fingers: move, pinch to zoom, twist to turn
 // right mouse or shift + drag: move · mouse wheel: zoom
 const pointers = new Map(); let twoLast = null, mouseMove = false;
 const metresPerCssPixel = () => 2 * cam.dist * Math.tan(FOV / 2) / Math.max(canvas.clientHeight, 1);
-function homeView(){ cam.yaw = 0.65; cam.pitch = 0.78; cam.dist = Math.max(extent[0], extent[1]) * 1.25; cam.target = [0, (hMean - hMin) * EXAG, 0]; dirty = true; }
+let dataBox = null, touched = false;
+function findDataBox(){        // the box around the cells that hold data (the grid itself is larger than the LiDAR area)
+  const G = coarseGrid; let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+  for (let z = 0; z < G.H; z++) for (let x = 0; x < G.W; x++){ const q = G.h[z * G.W + x]; if (q === q){ if (x < x0) x0 = x; if (x > x1) x1 = x; if (z < z0) z0 = z; if (z > z1) z1 = z; } }
+  return {cx: (x0 + x1 + 1) / 2 * G.cell - extent[0] / 2, cz: (z0 + z1 + 1) / 2 * G.cell - extent[1] / 2, w: (x1 - x0 + 1) * G.cell, d: (z1 - z0 + 1) * G.cell};
+}
+function homeView(){
+  if (!dataBox) dataBox = findDataBox();
+  const aspect = canvas.clientWidth / Math.max(canvas.clientHeight, 1), half = Math.min(FOV / 2, Math.atan(Math.tan(FOV / 2) * aspect));
+  cam.yaw = 0.65; cam.pitch = 0.78; cam.target = [dataBox.cx, (hMean - hMin) * EXAG, dataBox.cz];
+  cam.dist = 0.5 * Math.hypot(dataBox.w, dataBox.d) / Math.sin(half) * 0.78;
+  touched = false; dirty = true;
+}
 function orbit(dx, dy){ cam.yaw -= dx * 0.005; cam.pitch = Math.min(1.5, Math.max(0.12, cam.pitch + dy * 0.005)); }
 function pan(dx, dy){
   const {r} = basis(), k = metresPerCssPixel(), fw = norm([Math.sin(cam.yaw), 0, Math.cos(cam.yaw)]);
@@ -508,6 +554,7 @@ function fingers(){ const [a, b] = [...pointers.values()];
   return {x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.hypot(b.x - a.x, b.y - a.y), angle: Math.atan2(b.y - a.y, b.x - a.x)}; }
 canvas.addEventListener("contextmenu", e => e.preventDefault());
 canvas.addEventListener("pointerdown", e => {
+  touched = true;
   canvas.setPointerCapture(e.pointerId); pointers.set(e.pointerId, {x: e.clientX, y: e.clientY});
   mouseMove = e.pointerType === "mouse" && (e.button === 2 || e.shiftKey);
   twoLast = pointers.size >= 2 ? fingers() : null; });
@@ -524,7 +571,7 @@ canvas.addEventListener("pointermove", e => {
   dirty = true; });
 const lift = e => { pointers.delete(e.pointerId); twoLast = pointers.size >= 2 ? fingers() : null; };
 canvas.addEventListener("pointerup", lift); canvas.addEventListener("pointercancel", lift);
-canvas.addEventListener("wheel", e => { e.preventDefault(); zoom(Math.exp(e.deltaY * 0.0012)); dirty = true; }, {passive: false});
+canvas.addEventListener("wheel", e => { e.preventDefault(); touched = true; zoom(Math.exp(e.deltaY * 0.0012)); dirty = true; }, {passive: false});
 for (const name of ["gesturestart", "gesturechange", "gestureend"]) document.addEventListener(name, e => e.preventDefault());   // Safari's own page pinch-zoom
 $("reset").onclick = homeView;
 $("spin-test").onclick = startSpin;
@@ -533,7 +580,15 @@ $("points-toggle").onclick = () => { showPoints = !showPoints; $("points-toggle"
 function setMenu(open){ $("menu").classList.toggle("open", open); $("menu-button").textContent = open ? "✕" : "☰"; $("menu-button").setAttribute("aria-expanded", String(open)); }
 $("menu-button").onclick = () => setMenu(!$("menu").classList.contains("open"));
 // turning the iPad: the canvas takes its new size on the next frame (draw() checks it); redraw now
-for (const name of ["resize", "orientationchange"]) window.addEventListener(name, () => { dirty = true; });
+for (const name of ["resize", "orientationchange"]) window.addEventListener(name, () => { dirty = true; if (!touched && dataBox) setTimeout(homeView, 120); });
+function setupFullScreen(){
+  const el = document.documentElement, enter = el.requestFullscreen || el.webkitRequestFullscreen;
+  const standalone = navigator.standalone || matchMedia("(display-mode: fullscreen), (display-mode: standalone)").matches;
+  if (!enter || standalone) return;      // home-screen app: already full screen
+  $("fs-button").hidden = false;
+  $("fs-button").onclick = () => { const on = document.fullscreenElement || document.webkitFullscreenElement;
+    if (on) (document.exitFullscreen || document.webkitExitFullscreen).call(document); else enter.call(el); };
+}
 window.__setView = (dist, tx, tz) => { if (dist > 0) cam.dist = dist; if (tx !== undefined){ cam.target[0] = tx; cam.target[2] = tz; } dirty = true; };   // used by the automated check
 window.__cam = cam; window.__choose = key => choose(key); window.__state = state; window.__show = () => show(); window.__setMenu = open => setMenu(open);
 
@@ -561,6 +616,7 @@ async function offlineStatus(){
   buildUI(); await prepareGround(byKey("elevation"));
   homeView();
   await show(); stats.ready = true; draw();
+  setupFullScreen();
   if ("serviceWorker" in navigator && location.protocol !== "file:"){
     try { await navigator.serviceWorker.register("sw.js", {updateViaCache: "none"}); } catch (e) { console.warn("no offline copy:", e); }
   }
