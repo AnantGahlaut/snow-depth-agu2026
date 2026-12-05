@@ -1,0 +1,543 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="Banner snow">
+<title>Banner Summit · snow depth models vs LiDAR · AGU 2026</title><link rel="icon" href="data:,">
+<style>
+:root{color-scheme:dark;--bg:#081216;--panel:#0d1a1ef2;--line:#293c40;--ink:#edf3ec;--muted:#a2b5b5;--accent:#a6e2cc;--pin:#e5c243;--pt:#ff8a5c;--mono:Consolas,"SFMono-Regular",Menlo,monospace;--sans:"Segoe UI",-apple-system,system-ui,Arial,sans-serif}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 var(--sans);overscroll-behavior:none;-webkit-user-select:none;user-select:none;-webkit-text-size-adjust:100%;overflow:hidden}
+#stage{position:fixed;inset:0;overflow:hidden}
+canvas{display:block;width:100%;height:100%;cursor:grab;touch-action:none}canvas:active{cursor:grabbing}
+.chip{position:absolute;background:#081216e0;border:1px solid var(--line);border-radius:6px;padding:9px 12px;pointer-events:none}
+#topchip{left:calc(12px + env(safe-area-inset-left));top:calc(12px + env(safe-area-inset-top));max-width:min(560px,calc(100vw - 100px))}
+#topchip .where{font:11.5px var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--accent)}
+#topchip .what{font-size:19px;font-weight:500;margin:2px 0}
+#topchip .score{font:13px var(--mono);color:var(--ink)}#topchip .score span{color:var(--muted)}
+#legendchip{left:calc(12px + env(safe-area-inset-left));bottom:calc(12px + env(safe-area-inset-bottom));width:min(300px,calc(100vw - 24px))}
+.ramp{height:12px;border:1px solid var(--line);border-radius:2px}.ticks{display:flex;justify-content:space-between;font:12px var(--mono);color:var(--muted);margin-top:3px}
+#legendchip .note{font-size:12px;color:var(--muted);margin-top:3px}
+#menu-button{position:absolute;right:calc(12px + env(safe-area-inset-right));top:calc(12px + env(safe-area-inset-top));width:52px;height:52px;border-radius:8px;font-size:24px;text-align:center;padding:0;background:#081216e0;color:var(--ink);border:1px solid var(--line);z-index:5}
+#menu{position:fixed;z-index:4;background:var(--panel);border-left:1px solid var(--line);overflow:auto;-webkit-overflow-scrolling:touch;transition:transform .25s ease;
+  top:0;right:0;bottom:0;width:min(390px,92vw);transform:translateX(105%);
+  padding:calc(76px + env(safe-area-inset-top)) calc(18px + env(safe-area-inset-right)) calc(18px + env(safe-area-inset-bottom)) 18px}
+#menu.open{transform:none}
+@media (orientation:portrait){
+  #menu{top:auto;left:0;width:auto;max-height:64dvh;border-left:0;border-top:1px solid var(--line);border-radius:14px 14px 0 0;transform:translateY(105%);padding-top:16px}
+  #menu.open{transform:none}
+  #legendchip{bottom:calc(12px + env(safe-area-inset-bottom))}
+}
+.eyebrow{font:11px var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--accent);margin:0 0 4px}
+h1{font-size:22px;font-weight:450;letter-spacing:-.02em;margin:0 0 4px}.sub{color:var(--muted);font-size:13px;margin:0}
+h2{font:11.5px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);margin:16px 0 7px;font-weight:400}
+.row{display:flex;gap:6px}.row button{flex:1;text-align:center}.stack{display:flex;flex-direction:column;gap:6px}
+button{font:inherit;cursor:pointer;border:1px solid var(--line);background:#0a1619;color:var(--muted);padding:10px 12px;min-height:44px;text-align:left;touch-action:manipulation;border-radius:4px}
+button[aria-pressed=true]{border-color:var(--accent);color:var(--accent);background:#183331}
+button:disabled{opacity:.35;cursor:default}
+table{width:100%;border-collapse:collapse;font:13px var(--mono)}th,td{padding:5px 4px;text-align:right;border-bottom:1px solid var(--line)}th:first-child,td:first-child{text-align:left}
+th{color:var(--muted);font-weight:400}tr.on td{color:var(--accent)}
+p.note{color:var(--muted);font-size:12.5px;margin:8px 0 0}
+#err{position:absolute;inset:auto 14px 120px 14px;color:#ffb199;font:12px var(--mono);white-space:pre-wrap;pointer-events:none}
+.pin{position:absolute;left:0;top:0;transform:translate(-50%,-100%);pointer-events:none;display:flex;flex-direction:column;align-items:center}
+.pin .tag{background:#081216e6;border:1px solid var(--pin);color:#f3e3a0;font:12px/1.3 var(--mono);padding:4px 7px;white-space:nowrap;text-align:center;border-radius:3px}
+.pin .stem{width:2px;height:24px;background:var(--pin)}.pin .dot{width:12px;height:12px;border-radius:50%;background:var(--pin);border:2px solid #081216;margin-top:-2px}
+.pin[hidden]{display:none}
+.pin.point .tag{border-color:var(--pt);color:#ffd2c0}.pin.point .stem{background:var(--pt);height:16px}.pin.point .dot{background:var(--pt)}
+</style></head>
+<body>
+<div id="stage"><canvas id="gl"></canvas><div id="pins"></div>
+  <div class="chip" id="topchip"><div class="where" id="where">Banner Summit</div><div class="what" id="what">Loading…</div><div class="score" id="score"></div></div>
+  <div class="chip" id="legendchip"><div class="ramp" id="ramp"></div><div class="ticks"><span id="lo"></span><span id="unit"></span><span id="hi"></span></div><div class="note" id="legend-note"></div></div>
+  <div id="err"></div>
+</div>
+<button id="menu-button" aria-label="Menu" aria-expanded="false">☰</button>
+<aside id="menu">
+  <p class="eyebrow">AGU 2026 · H31W · leave one site out</p>
+  <h1 id="title">Banner Summit, Idaho</h1>
+  <p class="sub" id="site-note"></p>
+  <h2>Winter</h2><div class="row" id="dates"></div>
+  <h2>Map</h2><div class="stack" id="maps"></div>
+  <h2>Show</h2><div class="row"><button id="view-depth" aria-pressed="true">Snow depth</button><button id="view-error" aria-pressed="false">Minus LiDAR</button></div>
+  <p class="note" id="model-text"></p>
+  <h2 id="score-title">Scores</h2><table id="scores"></table>
+  <p class="note" id="points-note"></p>
+  <h2>On the map</h2>
+  <div class="row"><button id="pin-toggle" aria-pressed="true">SNOTEL station</button><button id="points-toggle" aria-pressed="true">3 points</button></div>
+  <div class="row" style="margin-top:6px"><button id="reset">Reset view</button></div>
+  <p class="note">One finger: turn and tilt · two fingers: move, pinch to zoom, twist to turn.</p>
+  <p class="note" id="offline">Offline copy: checking…</p>
+  <p class="note" id="status"></p>
+  <p class="note">Anant Gahlaut, Ibrahim Alabi, Hans-Peter Marshall · Boise State University · CryoGARS</p>
+</aside>
+<script>
+"use strict";
+const STORE = new URLSearchParams(location.search).get("store") || "banner_summit.zarr";
+const CHUNK = 256, FILL = -32768, PENDING = -32767, EXAG = 2.0, FOV = 40 * Math.PI / 180;
+const MAX_COLOUR_TILES = 96, MAX_GROUND_TILES = 64, KEEP_GROUND_MESHES = 130;
+const $ = id => document.getElementById(id);
+const stats = {fetched: 0, bytes: 0, pending: 0, level: null, cell: null, inView: 0, errors: 0, ready: false, groundCell: null, groundTiles: 0, offline: null};
+window.__tiles = stats;
+const fail = e => { stats.errors++; $("err").textContent += (e && e.message || e) + "\n"; console.error(e); };
+
+async function getJSON(names) {
+  for (const n of names) { try { const r = await fetch(STORE + "/" + n); if (r.ok) return await r.json(); } catch (e) {} }
+  throw new Error("Could not read the store description from " + STORE);
+}
+async function getChunk(path) {
+  const r = await fetch(STORE + "/" + path);
+  if (!r.ok) throw new Error("tile " + path + ": HTTP " + r.status);
+  const blob = await r.blob();
+  stats.bytes += blob.size; stats.fetched++;
+  const buf = await new Response(blob.stream().pipeThrough(new DecompressionStream("deflate"))).arrayBuffer();
+  return new Int16Array(buf);
+}
+
+/* ---------- WebGL ---------- */
+const canvas = $("gl"), gl = canvas.getContext("webgl2", {antialias: true, preserveDrawingBuffer: true});
+if (!gl) fail("This browser has no WebGL2.");
+const VS = `#version 300 es
+in vec3 aPos; in vec2 aUV; in vec3 aN; uniform mat4 uMVP; out vec2 vUV; out vec3 vN;
+void main(){ vUV = aUV; vN = aN; gl_Position = uMVP * vec4(aPos, 1.0); }`;
+const FS = `#version 300 es
+precision highp float; precision highp isampler2D;
+in vec2 vUV; in vec3 vN; out vec4 o;
+uniform isampler2D uCur, uCoarse; uniform sampler2D uLut, uCover;
+uniform vec2 uCurSize, uCoarseSize, uCurUV, uCoarseUV, uCoverUV;
+uniform float uScale, uOffset, uLo, uHi; uniform vec3 uSun; uniform int uBase;
+int cell(isampler2D t, vec2 size, vec2 k){ ivec2 p = ivec2(clamp(vUV * k * size, vec2(0.0), size - 1.0)); return texelFetch(t, p, 0).r; }
+void main(){
+  // the coarse whole-site ground steps aside wherever a finer ground tile is being drawn
+  if (uBase == 1 && texture(uCover, vUV * uCoverUV).r > 0.5) discard;
+  int v = cell(uCur, uCurSize, uCurUV);
+  if (v == ${PENDING}) v = cell(uCoarse, uCoarseSize, uCoarseUV);
+  if (dot(vN, vN) < 0.25) { o = vec4(0.075, 0.105, 0.115, 1.0); return; }      // the wall under a tile edge: plain and dark
+  float shade = 0.55 + 0.62 * max(dot(normalize(vN), uSun), 0.0);
+  vec3 c = vec3(0.16, 0.20, 0.21);
+  if (v > ${PENDING}) { float t = clamp((float(v) * uScale + uOffset - uLo) / max(uHi - uLo, 1e-6), 0.0, 1.0); c = texture(uLut, vec2(t, 0.5)).rgb; }
+  o = vec4(c * shade, 1.0);
+}`;
+function shader(type, src){ const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; }
+const prog = gl.createProgram(); gl.attachShader(prog, shader(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, FS));
+gl.bindAttribLocation(prog, 0, "aPos"); gl.bindAttribLocation(prog, 1, "aUV"); gl.bindAttribLocation(prog, 2, "aN");
+gl.linkProgram(prog); if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) fail(gl.getProgramInfoLog(prog));
+gl.useProgram(prog);
+const U = {}; for (const n of ["uMVP","uCur","uCoarse","uLut","uCover","uCurSize","uCoarseSize","uCurUV","uCoarseUV","uCoverUV","uScale","uOffset","uLo","uHi","uSun","uBase"]) U[n] = gl.getUniformLocation(prog, n);
+gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+const fbo = gl.createFramebuffer();
+function intTexture(w, h){            // 16-bit integer texture, every cell marked "not loaded yet"
+  const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.R16I, w, h);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+  gl.clearBufferiv(gl.COLOR, 0, new Int32Array([PENDING, 0, 0, 0])); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  return t;
+}
+const EMPTY = new Int16Array(CHUNK * CHUNK).fill(FILL);
+function putChunk(tex, shape, r, c, data){   // data: 256 x 256 Int16, or null for "no data here"
+  const y = r * CHUNK, x = c * CHUNK, h = Math.min(CHUNK, shape[0] - y), w = Math.min(CHUNK, shape[1] - x);
+  if (h <= 0 || w <= 0) return;
+  gl.bindTexture(gl.TEXTURE_2D, tex); gl.pixelStorei(gl.UNPACK_ROW_LENGTH, CHUNK);
+  gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, w, h, gl.RED_INTEGER, gl.SHORT, data || EMPTY);
+  gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0);
+}
+
+/* ---------- palettes ---------- */
+const RAMPS = {
+  blues: [[247,251,255],[198,219,239],[107,174,214],[33,113,181],[8,48,107]],
+  diverging: [[178,24,43],[239,138,98],[247,247,247],[103,169,207],[33,102,172]],   // red = model too shallow, blue = too deep
+  terrain: [[58,84,64],[122,140,94],[190,178,134],[226,214,190],[250,250,250]]};
+const lut = gl.createTexture();
+function setRamp(name){
+  const stops = RAMPS[name] || RAMPS.blues, px = new Uint8Array(256 * 4);
+  for (let i = 0; i < 256; i++){ const f = i / 255 * (stops.length - 1), a = Math.floor(f), b = Math.min(a + 1, stops.length - 1), t = f - a;
+    for (let k = 0; k < 3; k++) px[i * 4 + k] = Math.round(stops[a][k] * (1 - t) + stops[b][k] * t); px[i * 4 + 3] = 255; }
+  gl.bindTexture(gl.TEXTURE_2D, lut); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 256, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, px);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  $("ramp").style.background = "linear-gradient(90deg," + stops.map(s => `rgb(${s})`).join(",") + ")";
+}
+
+/* ---------- state ---------- */
+let site, extent, layer, range = [0, 1], dirty = true, hMin = 0, hMean = 0, hMax = 0, showPin = true;
+const layerTex = new Map();        // "key/level" -> colour texture of one level
+const cam = {yaw: 0.65, pitch: 0.78, dist: 1, target: [0, 0, 0]};
+const byKey = k => site.layers.find(l => l.key === k);
+
+/* ---------- one queue for every tile request (colours and ground) ---------- */
+const queue = []; let active = 0;
+function enqueue(path, priority, done){ stats.pending++; queue.push({path, priority, done}); queue.sort((a, b) => a.priority - b.priority); pump(); }
+function pump(){
+  while (active < 6 && queue.length){ const j = queue.shift(); active++;
+    getChunk(j.path).then(d => { j.done(d); dirty = true; }).catch(fail).finally(() => { active--; stats.pending--; pump(); }); }
+}
+
+/* ---------- colour tiles ---------- */
+function levelTex(L, i){
+  const id = L.key + "/" + i; let t = layerTex.get(id);
+  if (!t){ const lv = L.levels[i]; t = {tex: intTexture(lv.shape[1], lv.shape[0]), shape: lv.shape, have: new Set(lv.chunks), asked: new Set(), level: lv, path: L.key + "/" + lv.path};
+    layerTex.set(id, t);
+    const rows = Math.ceil(lv.shape[0] / CHUNK), cols = Math.ceil(lv.shape[1] / CHUNK);   // chunks with no file hold no data: mark them now
+    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) if (!t.have.has(r + "." + c)) { putChunk(t.tex, t.shape, r, c, null); t.asked.add(r + "." + c); } }
+  return t;
+}
+async function loadWholeLevel(L, i){     // the coarse fallback of a layer
+  const t = levelTex(L, i), jobs = [];
+  for (const name of t.have){ if (t.asked.has(name)) continue; t.asked.add(name); const [r, c] = name.split(".").map(Number);
+    jobs.push(getChunk(t.path + "/" + name).then(d => ({r, c, d}))); }
+  for (const g of await Promise.all(jobs)) putChunk(t.tex, t.shape, g.r, g.c, g.d);
+  return t;
+}
+
+/* ---------- ground ---------- */
+// A mesh has one vertex per cell centre. `get(ix, iz)` returns the height in metres or NaN.
+function buildMesh(get, nx, nz, cell, ox, oz, skirt){     // skirt: null, or which sides get a wall {top, right, bottom, left}
+  const border = skirt ? 2 * (nx + nz) : 0, v = new Float32Array((nx * nz + border) * 8), idx = [];
+  const H = (x, z) => get(Math.min(nx - 1, Math.max(0, x)), Math.min(nz - 1, Math.max(0, z)));
+  const put = (k, x, y, z, n) => { v[k] = x - extent[0] / 2; v[k + 1] = (y - hMin) * EXAG; v[k + 2] = z - extent[1] / 2; v[k + 3] = x / extent[0]; v[k + 4] = z / extent[1]; v[k + 5] = n[0]; v[k + 6] = n[1]; v[k + 7] = n[2]; };
+  const valid = new Uint8Array(nx * nz);
+  for (let z = 0; z < nz; z++) for (let x = 0; x < nx; x++){
+    const h = get(x, z), ok = h === h; valid[z * nx + x] = ok ? 1 : 0; const y = ok ? h : hMin;
+    const or = (a, b) => (a === a ? a : b), l = or(H(x - 1, z), y), r = or(H(x + 1, z), y), u = or(H(x, z - 1), y), d = or(H(x, z + 1), y);
+    put((z * nx + x) * 8, (ox + x + .5) * cell, y, (oz + z + .5) * cell, norm([-(r - l) * EXAG, 2 * cell, -(d - u) * EXAG])); }
+  for (let z = 0; z < nz - 1; z++) for (let x = 0; x < nx - 1; x++){ const a = z * nx + x;
+    if (valid[a] && valid[a + 1] && valid[a + nx] && valid[a + nx + 1]) idx.push(a, a + nx, a + 1, a + 1, a + nx, a + nx + 1); }
+  if (skirt){                                  // a wall hanging from a tile edge hides the step down to coarser ground
+    let k = nx * nz; const drop = Math.max(40, cell * 6), sides = [];
+    const run = (n, at) => { const e = []; for (let i = 0; i < n; i++) e.push(at(i)); return e; };
+    if (skirt.top) sides.push(run(nx, i => i)); if (skirt.bottom) sides.push(run(nx, i => (nz - 1) * nx + i));
+    if (skirt.left) sides.push(run(nz, i => i * nx)); if (skirt.right) sides.push(run(nz, i => i * nx + nx - 1));
+    for (const edge of sides){ const first = k;
+      for (const a of edge){ const s0 = a * 8, t = k * 8; for (let j = 0; j < 5; j++) v[t + j] = v[s0 + j]; v[t + 1] -= drop * EXAG; v[t + 5] = v[t + 6] = v[t + 7] = 0; k++; }
+      for (let i = 0; i < edge.length - 1; i++){ const p = edge[i], q = edge[i + 1]; if (valid[p] && valid[q]) idx.push(p, first + i, q, q, first + i, first + i + 1); } }
+  }
+  if (!idx.length) return null;
+  const vao = gl.createVertexArray(), vb = gl.createBuffer(), ib = gl.createBuffer(); gl.bindVertexArray(vao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, v, gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 32, 0);
+  gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 32, 12);
+  gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 3, gl.FLOAT, false, 32, 20);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint32Array(idx), gl.STATIC_DRAW);
+  gl.bindVertexArray(null);
+  return {vao, vb, ib, count: idx.length};
+}
+function freeMesh(m){ if (!m) return; gl.deleteVertexArray(m.vao); gl.deleteBuffer(m.vb); gl.deleteBuffer(m.ib); }
+
+// Every layer of this store is 30 m and is drawn on the 30 m elevation.
+const grounds = new Map(); let ground = null, coarseGrid = null;
+const cover = gl.createTexture();
+async function prepareGround(E){
+  let g = grounds.get(E.key); if (g) return g;
+  let bi = E.levels.length - 1; for (let i = E.levels.length - 1; i >= 0; i--) if (Math.max(...E.levels[i].shape) <= 720) bi = i;   // finest level small enough for one whole-site mesh
+  const lv = E.levels[bi], W = lv.shape[1], Hh = lv.shape[0], h = new Float32Array(W * Hh).fill(NaN);
+  await Promise.all(lv.chunks.map(async name => { const [r, c] = name.split(".").map(Number), d = await getChunk(E.key + "/" + lv.path + "/" + name);
+    for (let y = 0; y < CHUNK && r * CHUNK + y < Hh; y++) for (let x = 0; x < CHUNK && c * CHUNK + x < W; x++){
+      const q = d[y * CHUNK + x]; if (q !== FILL) h[(r * CHUNK + y) * W + c * CHUNK + x] = q * E.scale_factor + E.add_offset; } }));
+  if (!grounds.size){ let lo = Infinity, hi = -Infinity, sum = 0, n = 0; for (const q of h) if (q === q){ lo = Math.min(lo, q); hi = Math.max(hi, q); sum += q; n++; } hMin = lo; hMax = hi; hMean = sum / n; coarseGrid = {h, W, H: Hh, cell: lv.cell_m}; }
+  g = {E, baseLevel: bi, base: buildMesh((x, z) => h[z * W + x], W, Hh, lv.cell_m, 0, 0, null), heights: new Map(), asked: new Set(), meshes: new Map(), stale: new Set(), _coverUV: [1, 1],
+       have: E.levels.map(l => new Set(l.chunks))};
+  grounds.set(E.key, g); return g;
+}
+function groundTile(g, i, r, c){            // build (or rebuild) the mesh of one ground tile from the heights we hold
+  const lv = g.E.levels[i], id = i + "/" + r + "." + c, own = g.heights.get(id); if (!own) return;
+  const W = lv.shape[1], Hh = lv.shape[0], at = (rr, cc) => g.heights.get(i + "/" + rr + "." + cc);
+  const right = at(r, c + 1), down = at(r + 1, c), diag = at(r + 1, c + 1);
+  const nx = Math.min(CHUNK + 1, W - c * CHUNK), nz = Math.min(CHUNK + 1, Hh - r * CHUNK), sf = g.E.scale_factor, off = g.E.add_offset;
+  const get = (x, z) => {                   // the last row and column come from the neighbouring tiles, so tiles join without a gap
+    let src = own, xx = x, zz = z;
+    if (x >= CHUNK && z >= CHUNK){ if (diag) { src = diag; xx = 0; zz = 0; } else { xx = CHUNK - 1; zz = CHUNK - 1; } }
+    else if (x >= CHUNK){ if (right) { src = right; xx = 0; } else xx = CHUNK - 1; }
+    else if (z >= CHUNK){ if (down) { src = down; zz = 0; } else zz = CHUNK - 1; }
+    const q = src[zz * CHUNK + xx]; return q === FILL ? NaN : q * sf + off; };
+  const open = (rr, cc) => g.have[i].has(rr + "." + cc) && !at(rr, cc);
+  const sides = {top: open(r - 1, c), left: open(r, c - 1), right: open(r, c + 1), bottom: open(r + 1, c)};
+  freeMesh(g.meshes.get(id)); const m = buildMesh(get, nx, nz, lv.cell_m, c * CHUNK, r * CHUNK, sides);
+  if (m) g.meshes.set(id, m); else g.meshes.delete(id);
+}
+function wantGround(g, i, r, c, priority){
+  const id = i + "/" + r + "." + c; if (g.asked.has(id)) return; g.asked.add(id);
+  enqueue(g.E.key + "/" + g.E.levels[i].path + "/" + r + "." + c, priority, d => {
+    g.heights.set(id, d); g.stale.add(id);
+    for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) if ((dr || dc) && g.heights.has(i + "/" + (r + dr) + "." + (c + dc))) g.stale.add(i + "/" + (r + dr) + "." + (c + dc)); });
+}
+
+/* ---------- camera ---------- */
+const sub = (a, b) => [a[0]-b[0], a[1]-b[1], a[2]-b[2]], cross = (a, b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
+function norm(a){ const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; }
+const dot = (a, b) => a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+function basis(){
+  const cp = Math.cos(cam.pitch), eye = [cam.target[0] + cam.dist * cp * Math.sin(cam.yaw), cam.target[1] + cam.dist * Math.sin(cam.pitch), cam.target[2] + cam.dist * cp * Math.cos(cam.yaw)];
+  const f = norm(sub(cam.target, eye)), r = norm(cross(f, [0, 1, 0])), u = cross(r, f); return {eye, f, r, u};
+}
+function mvp(aspect){
+  const {eye, f, r, u} = basis(), near = cam.dist * 0.02, far = cam.dist * 8 + Math.max(...extent), t = 1 / Math.tan(FOV / 2);
+  const V = [r[0],u[0],-f[0],0, r[1],u[1],-f[1],0, r[2],u[2],-f[2],0, -dot(r,eye),-dot(u,eye),dot(f,eye),1];
+  const P = [t/aspect,0,0,0, 0,t,0,0, 0,0,(far+near)/(near-far),-1, 0,0,2*far*near/(near-far),0], M = new Float32Array(16);
+  for (let c = 0; c < 4; c++) for (let rr = 0; rr < 4; rr++){ let s = 0; for (let k = 0; k < 4; k++) s += P[k*4+rr] * V[c*4+k]; M[c*4+rr] = s; }
+  return M;
+}
+function rayBox(aspect, levels){   // box around where rays through a grid of screen points meet the given ground levels (metres above the lowest ground)
+  const {eye, f, r, u} = basis(), th = Math.tan(FOV / 2); let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity, miss = 0;
+  for (const lev of levels) for (let i = 0; i <= 8; i++) for (let j = 0; j <= 8; j++){ const nx = i / 4 - 1, ny = j / 4 - 1;
+    const d = norm([f[0] + r[0]*nx*th*aspect + u[0]*ny*th, f[1] + r[1]*nx*th*aspect + u[1]*ny*th, f[2] + r[2]*nx*th*aspect + u[2]*ny*th]);
+    const t = Math.abs(d[1]) > 1e-4 ? (lev * EXAG - eye[1]) / d[1] : -1; if (t <= 0) { miss++; continue; }
+    const x = eye[0] + d[0]*t + extent[0]/2, z = eye[2] + d[2]*t + extent[1]/2; x0 = Math.min(x0, x); x1 = Math.max(x1, x); z0 = Math.min(z0, z); z1 = Math.max(z1, z); }
+  if (miss > 40 * levels.length || !(x1 >= x0)) return [0, extent[0], 0, extent[1]];      // looking toward the horizon: anything could be in view
+  return [Math.max(0, x0), Math.min(extent[0], x1), Math.max(0, z0), Math.min(extent[1], z1)];
+}
+function viewBox(aspect){          // the ground the screen can show, in metres from the north-west corner
+  const {eye, f, r, u} = basis(), th = Math.tan(FOV / 2), G = coarseGrid, step = Math.max(G.cell, cam.dist / 80), far = cam.dist * 10 + 3000;
+  let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity, hits = 0;
+  for (let i = 0; i <= 10; i++) for (let j = 0; j <= 10; j++){ const nx = i / 5 - 1, ny = j / 5 - 1;
+    const d = norm([f[0] + r[0]*nx*th*aspect + u[0]*ny*th, f[1] + r[1]*nx*th*aspect + u[1]*ny*th, f[2] + r[2]*nx*th*aspect + u[2]*ny*th]);
+    for (let t = step; t < far; t += step){ const x = eye[0] + d[0]*t + extent[0]/2, z = eye[2] + d[2]*t + extent[1]/2, y = eye[1] + d[1]*t;
+      if (y < 0) break;
+      if (x < 0 || z < 0 || x >= extent[0] || z >= extent[1]) continue;
+      const q = G.h[Math.min(G.H - 1, Math.floor(z / G.cell)) * G.W + Math.min(G.W - 1, Math.floor(x / G.cell))];
+      if (q === q && y <= (q - hMin) * EXAG){ hits++; x0 = Math.min(x0, x); x1 = Math.max(x1, x); z0 = Math.min(z0, z); z1 = Math.max(z1, z); break; } } }
+  if (hits < 3) return rayBox(aspect, [hMean - hMin]);
+  const pad = 2 * step + 0.06 * Math.max(x1 - x0, z1 - z0);
+  return [Math.max(0, x0 - pad), Math.min(extent[0], x1 + pad), Math.max(0, z0 - pad), Math.min(extent[1], z1 + pad)];
+}
+
+/* ---------- choosing tiles ---------- */
+const metresPerPixel = () => 2 * cam.dist * Math.tan(FOV / 2) / Math.max(canvas.height, 1);   // ground covered by one screen pixel at the target
+function pickLevel(L, pixelsPerCell){ let best = L.levels.length - 1; const m = metresPerPixel() * pixelsPerCell;
+  for (let i = L.levels.length - 1; i >= 0; i--) if (L.levels[i].cell_m >= m) best = i; return best; }
+function tilesInView(lv, limit, ring = 0){
+  const box = viewBox(canvas.width / Math.max(canvas.height, 1)), cm = lv.cell_m * CHUNK, have = new Set(lv.chunks), out = [];
+  const tc = (cam.target[0] + extent[0] / 2) / cm, tr = (cam.target[2] + extent[1] / 2) / cm;
+  for (let r = Math.floor(box[2] / cm) - ring; r <= Math.floor(box[3] / cm) + ring; r++) for (let c = Math.floor(box[0] / cm) - ring; c <= Math.floor(box[1] / cm) + ring; c++)
+    if (have.has(r + "." + c)) out.push({r, c, d: Math.hypot(r + .5 - tr, c + .5 - tc)});
+  out.sort((a, b) => a.d - b.d); return out.slice(0, limit);
+}
+let groundDraw = [];
+function update(){
+  const i = pickLevel(layer, 0.9), t = levelTex(layer, i), tiles = tilesInView(layer.levels[i], MAX_COLOUR_TILES);
+  for (const q of tiles){ const name = q.r + "." + q.c; if (!t.asked.has(name)){ t.asked.add(name);
+    enqueue(t.path + "/" + name, q.d, d => putChunk(t.tex, t.shape, q.r, q.c, d)); } }
+  stats.level = i; stats.cell = layer.levels[i].cell_m; stats.inView = tiles.length; layer._cur = t;
+  const g = ground, gi = pickLevel(g.E, 2.0); groundDraw = [];
+  if (gi < g.baseLevel){
+    for (const q of tilesInView(g.E.levels[gi], MAX_GROUND_TILES, 1)){ wantGround(g, gi, q.r, q.c, q.d + 0.25);
+      const id = gi + "/" + q.r + "." + q.c; if (g.stale.has(id) && g.heights.has(id)){ groundTile(g, gi, q.r, q.c); g.stale.delete(id); }
+      const m = g.meshes.get(id); if (m){ m.used = performance.now(); groundDraw.push({m, r: q.r, c: q.c}); } }
+    if (g.meshes.size > KEEP_GROUND_MESHES){ const old = [...g.meshes.entries()].sort((a, b) => (a[1].used || 0) - (b[1].used || 0)).slice(0, g.meshes.size - KEEP_GROUND_MESHES);
+      for (const [id, m] of old){ freeMesh(m); g.meshes.delete(id); g.stale.add(id); } }
+  }
+  const lv = g.E.levels[gi < g.baseLevel ? gi : g.baseLevel], rows = Math.ceil(lv.shape[0] / CHUNK), cols = Math.ceil(lv.shape[1] / CHUNK), px = new Uint8Array(rows * cols);
+  for (const q of groundDraw) px[q.r * cols + q.c] = 255;
+  gl.bindTexture(gl.TEXTURE_2D, cover); gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, cols, rows, 0, gl.RED, gl.UNSIGNED_BYTE, px);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  g._coverUV = [extent[0] / (cols * CHUNK * lv.cell_m), extent[1] / (rows * CHUNK * lv.cell_m)];
+  stats.groundTiles = groundDraw.length;
+  stats.groundCell = groundDraw.length ? g.E.levels[gi].cell_m : g.E.levels[g.baseLevel].cell_m;
+}
+
+/* ---------- pins: the SNOTEL station and the 3 in-situ points, projected to the screen every frame ---------- */
+let showPoints = true;
+const pinEls = [];
+function pinList(){
+  const out = [], s = site.station, D = dateInfo();
+  if (showPin && s) out.push({row: s.row_30m, col: s.col_30m, ground: s.elevation_m, cls: "",
+    html: `SNOTEL ${s.triplet.split(":")[0]} · ${s.name}<br>${D.snotel_depth_m.toFixed(2)} m snow that day`});
+  if (showPoints && state.model === "points3") D.points3.points.forEach((p, i) =>
+    out.push({row: p.row_30m, col: p.col_30m, ground: p.elevation_m, cls: "point", html: `point ${i + 1} · ${p.depth_m.toFixed(2)} m`}));
+  return out;
+}
+function placePins(M){
+  const list = coarseGrid ? pinList() : [];
+  while (pinEls.length < list.length){ const e = document.createElement("div"); e.innerHTML = '<div class="tag"></div><div class="stem"></div><div class="dot"></div>'; $("pins").appendChild(e); pinEls.push(e); }
+  stats.pins = [];
+  pinEls.forEach((e, i) => {
+    const p = list[i]; if (!p){ e.hidden = true; return; }
+    e.className = "pin " + p.cls; e.firstChild.innerHTML = p.html;
+    const G = coarseGrid, h = G.h[p.row * G.W + p.col], ground_m = h === h ? h : p.ground;
+    const v = [(p.col + 0.5) * G.cell - extent[0] / 2, (ground_m - hMin) * EXAG, (p.row + 0.5) * G.cell - extent[1] / 2, 1];
+    const clip = [0, 0, 0, 0]; for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) clip[r] += M[k * 4 + r] * v[k];
+    if (clip[3] <= 0){ e.hidden = true; return; }
+    const x = (clip[0] / clip[3] + 1) / 2 * canvas.clientWidth, y = (1 - clip[1] / clip[3]) / 2 * canvas.clientHeight;
+    const inside = x > -50 && y > -50 && x < canvas.clientWidth + 50 && y < canvas.clientHeight + 50;
+    e.hidden = !inside; e.style.left = x + "px"; e.style.top = y + "px"; if (inside) stats.pins.push({cls: p.cls, x, y});
+  });
+  stats.pin = stats.pins.find(p => p.cls === "") || null;
+}
+
+/* ---------- drawing ---------- */
+function draw(){
+  requestAnimationFrame(draw);
+  const w = canvas.clientWidth * devicePixelRatio | 0, h = canvas.clientHeight * devicePixelRatio | 0;
+  if (canvas.width !== w || canvas.height !== h){ canvas.width = w; canvas.height = h; dirty = true; }
+  if (!dirty || !ground || !layer || !layer._coarse) return; dirty = false;
+  gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0);
+  update();
+  gl.viewport(0, 0, w, h); gl.clearColor(0.031, 0.071, 0.086, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.enable(gl.DEPTH_TEST);
+  const M = mvp(w / Math.max(h, 1));
+  gl.useProgram(prog); gl.uniformMatrix4fv(U.uMVP, false, M);
+  const bind = (unit, tex, loc) => { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, tex); gl.uniform1i(loc, unit); };
+  const cur = layer._cur, co = layer._coarse, uv = t => [extent[0] / (t.shape[1] * t.level.cell_m), extent[1] / (t.shape[0] * t.level.cell_m)];
+  bind(0, cur.tex, U.uCur); bind(1, co.tex, U.uCoarse); bind(2, lut, U.uLut); bind(3, cover, U.uCover); gl.activeTexture(gl.TEXTURE0);
+  gl.uniform2f(U.uCurSize, cur.shape[1], cur.shape[0]); gl.uniform2f(U.uCoarseSize, co.shape[1], co.shape[0]);
+  gl.uniform2fv(U.uCurUV, uv(cur)); gl.uniform2fv(U.uCoarseUV, uv(co)); gl.uniform2fv(U.uCoverUV, ground._coverUV);
+  gl.uniform1f(U.uScale, layer.scale_factor); gl.uniform1f(U.uOffset, layer.add_offset); gl.uniform1f(U.uLo, range[0]); gl.uniform1f(U.uHi, range[1]);
+  gl.uniform3fv(U.uSun, norm([-0.55, 0.62, -0.55]));
+  gl.uniform1i(U.uBase, 1); if (ground.base){ gl.bindVertexArray(ground.base.vao); gl.drawElements(gl.TRIANGLES, ground.base.count, gl.UNSIGNED_INT, 0); }
+  gl.uniform1i(U.uBase, 0); for (const q of groundDraw){ gl.bindVertexArray(q.m.vao); gl.drawElements(gl.TRIANGLES, q.m.count, gl.UNSIGNED_INT, 0); }
+  gl.bindVertexArray(null);
+  placePins(M);
+  $("status").textContent = `${layer.label} · ${stats.cell} m cells · ${stats.fetched} tiles · ${(stats.bytes / 1e6).toFixed(1)} MB`;
+}
+
+/* ---------- what is shown: winter x map x (snow depth or minus LiDAR) ---------- */
+const state = {date: null, model: "points3", view: "depth"};
+const SHORT = {terrain: "terrain only", snotel: "+ SNOTEL", points3: "+ 3 points"};
+const dateInfo = () => site.dates.find(d => d.date === state.date);
+const signed = v => (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v).toFixed(2);
+function layerKey(){
+  if (state.model === "lidar") return "lidar_" + state.date;
+  if (state.model === "elevation") return "elevation";
+  return (state.view === "error" ? "error_" : "rf_") + state.model + "_" + state.date;
+}
+let current = null, chooseSeq = 0;
+async function choose(key){
+  const mine = ++chooseSeq;                 // if another choice is made while this one is loading, the newer one wins
+  const L = byKey(key); if (!L) throw new Error("no layer " + key);
+  const g = await prepareGround(byKey("elevation"));
+  if (!L._coarse) L._coarse = await loadWholeLevel(L, L.levels.length - 1);
+  if (mine !== chooseSeq) return;
+  current = key; layer = L; ground = g; setRamp(L.cmap);
+  range = sharedRange(L);
+  $("lo").textContent = L.cmap === "diverging" ? signed(range[0]) : range[0].toFixed(L.cmap === "terrain" ? 0 : 2);
+  $("hi").textContent = L.cmap === "diverging" ? signed(range[1]) : range[1].toFixed(L.cmap === "terrain" ? 0 : 2);
+  $("unit").textContent = L.units;
+  $("legend-note").textContent = L.cmap === "diverging" ? "Prediction minus LiDAR. Blue: too much snow. Red: too little. White: right."
+    : L.cmap === "terrain" ? "Elevation of the 30 m cells." : "Snow depth. LiDAR and all three models share this scale.";
+  refreshUI();
+  dirty = true;
+}
+function sharedRange(L){        // one colour scale per winter and kind of layer, so LiDAR and the models can be compared by eye
+  if (L.cmap === "diverging"){ const m = Math.max(...site.layers.filter(l => l.kind === "error" && l.date === state.date).map(l => Math.max(Math.abs(l.p2), Math.abs(l.p98)))); return [-m, m]; }
+  if (L.cmap === "terrain"){ const e = byKey("elevation"); return [e.p2, e.p98]; }
+  const d = byKey("lidar_" + state.date); return [d.p2, d.p98];
+}
+const show = () => choose(layerKey());
+function refreshUI(){
+  const D = dateInfo(), M = site.models.find(m => m.model === state.model);
+  for (const b of document.querySelectorAll("[data-date]")) b.setAttribute("aria-pressed", String(b.dataset.date === state.date));
+  for (const b of document.querySelectorAll("[data-model]")) b.setAttribute("aria-pressed", String(b.dataset.model === state.model));
+  $("view-depth").disabled = $("view-error").disabled = !M;
+  $("view-depth").setAttribute("aria-pressed", String(!M || state.view === "depth"));
+  $("view-error").setAttribute("aria-pressed", String(!!M && state.view === "error"));
+  $("where").textContent = `${site.site_label} · ${D.label}`;
+  if (M){
+    const s = D.scores[state.model];
+    $("what").textContent = M.label + (state.view === "error" ? " · minus LiDAR" : "");
+    $("score").innerHTML = `<span>RMSE</span> ${s.rmse_m.toFixed(2)} m · <span>bias</span> ${signed(s.bias_m)} m · <span>corr</span> ${s.correlation.toFixed(2)}`;
+    $("model-text").textContent = M.text;
+  } else if (state.model === "lidar"){
+    $("what").textContent = "LiDAR snow depth (measured)";
+    $("score").innerHTML = `<span>site mean</span> ${D.lidar_mean_m.toFixed(2)} m · <span>SNOTEL that day</span> ${D.snotel_depth_m.toFixed(2)} m`;
+    $("model-text").textContent = "Airborne LiDAR snow depth averaged to 30 m: what every model is scored against.";
+  } else { $("what").textContent = "Elevation"; $("score").textContent = ""; $("model-text").textContent = ""; }
+  $("score-title").textContent = `Scores · ${D.label} · whole site`;
+  let rows = "<tr><th>forest</th><th>RMSE m</th><th>bias m</th><th>corr</th></tr>";
+  for (const m of site.models){ const s = D.scores[m.model];
+    rows += `<tr class="${m.model === state.model ? "on" : ""}"><td>${SHORT[m.model] || m.label}</td><td>${s.rmse_m.toFixed(2)}</td><td>${signed(s.bias_m)}</td><td>${s.correlation.toFixed(2)}</td></tr>`; }
+  $("scores").innerHTML = rows;
+  const P = D.points3;
+  $("points-note").textContent = `3 points: one LiDAR cell in each of 3 elevation bands. The map shows a typical draw `
+    + `(the median of 100 random draws scores RMSE ${P.median_of_100_draws_rmse_m.toFixed(2)} m on cells away from the points).`;
+  $("points-toggle").disabled = state.model !== "points3";
+  dirty = true;
+}
+function makeButton(text, data, onclick){
+  const b = document.createElement("button"); b.textContent = text; for (const k in data) b.dataset[k] = data[k];
+  b.onclick = () => onclick().catch(fail); return b;
+}
+function buildUI(){
+  $("site-note").textContent = site.note;
+  for (const D of site.dates) $("dates").appendChild(makeButton(D.label, {date: D.date}, async () => { state.date = D.date; await show(); }));
+  $("maps").appendChild(makeButton("LiDAR snow depth (measured)", {model: "lidar"}, async () => { state.model = "lidar"; await show(); }));
+  for (const M of site.models) $("maps").appendChild(makeButton(M.label, {model: M.model}, async () => { state.model = M.model; await show(); }));
+  $("maps").appendChild(makeButton("Elevation", {model: "elevation"}, async () => { state.model = "elevation"; await show(); }));
+  $("view-depth").onclick = () => { state.view = "depth"; show().catch(fail); };
+  $("view-error").onclick = () => { state.view = "error"; show().catch(fail); };
+}
+
+/* ---------- touch, pen and mouse ---------- */
+// one finger (or left mouse): turn and tilt · two fingers: move, pinch to zoom, twist to turn
+// right mouse or shift + drag: move · mouse wheel: zoom
+const pointers = new Map(); let twoLast = null, mouseMove = false;
+const metresPerCssPixel = () => 2 * cam.dist * Math.tan(FOV / 2) / Math.max(canvas.clientHeight, 1);
+function homeView(){ cam.yaw = 0.65; cam.pitch = 0.78; cam.dist = Math.max(extent[0], extent[1]) * 1.25; cam.target = [0, (hMean - hMin) * EXAG, 0]; dirty = true; }
+function orbit(dx, dy){ cam.yaw -= dx * 0.005; cam.pitch = Math.min(1.5, Math.max(0.12, cam.pitch + dy * 0.005)); }
+function pan(dx, dy){
+  const {r} = basis(), k = metresPerCssPixel(), fw = norm([Math.sin(cam.yaw), 0, Math.cos(cam.yaw)]);
+  cam.target[0] += -r[0] * dx * k - fw[0] * dy * k; cam.target[2] += -r[2] * dx * k - fw[2] * dy * k;
+  cam.target[0] = Math.min(extent[0] / 2, Math.max(-extent[0] / 2, cam.target[0]));      // keep the site in reach
+  cam.target[2] = Math.min(extent[1] / 2, Math.max(-extent[1] / 2, cam.target[2]));
+}
+function zoom(factor){ cam.dist = Math.min(Math.max(extent[0], extent[1]) * 3, Math.max(400, cam.dist * factor)); }
+function fingers(){ const [a, b] = [...pointers.values()];
+  return {x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.hypot(b.x - a.x, b.y - a.y), angle: Math.atan2(b.y - a.y, b.x - a.x)}; }
+canvas.addEventListener("contextmenu", e => e.preventDefault());
+canvas.addEventListener("pointerdown", e => {
+  canvas.setPointerCapture(e.pointerId); pointers.set(e.pointerId, {x: e.clientX, y: e.clientY});
+  mouseMove = e.pointerType === "mouse" && (e.button === 2 || e.shiftKey);
+  twoLast = pointers.size >= 2 ? fingers() : null; });
+canvas.addEventListener("pointermove", e => {
+  const p = pointers.get(e.pointerId); if (!p) return;
+  const dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY;
+  if (pointers.size === 1){ if (mouseMove) pan(dx, dy); else orbit(dx, dy); }
+  else { const now = fingers();
+    if (twoLast){ pan(now.x - twoLast.x, now.y - twoLast.y);
+      if (now.d > 10 && twoLast.d > 10) zoom(twoLast.d / now.d);
+      let turn = now.angle - twoLast.angle; if (turn > Math.PI) turn -= 2 * Math.PI; if (turn < -Math.PI) turn += 2 * Math.PI;
+      cam.yaw += turn; }
+    twoLast = now; }
+  dirty = true; });
+const lift = e => { pointers.delete(e.pointerId); twoLast = pointers.size >= 2 ? fingers() : null; };
+canvas.addEventListener("pointerup", lift); canvas.addEventListener("pointercancel", lift);
+canvas.addEventListener("wheel", e => { e.preventDefault(); zoom(Math.exp(e.deltaY * 0.0012)); dirty = true; }, {passive: false});
+for (const name of ["gesturestart", "gesturechange", "gestureend"]) document.addEventListener(name, e => e.preventDefault());   // Safari's own page pinch-zoom
+$("reset").onclick = homeView;
+$("pin-toggle").onclick = () => { showPin = !showPin; $("pin-toggle").setAttribute("aria-pressed", String(showPin)); dirty = true; };
+$("points-toggle").onclick = () => { showPoints = !showPoints; $("points-toggle").setAttribute("aria-pressed", String(showPoints)); dirty = true; };
+function setMenu(open){ $("menu").classList.toggle("open", open); $("menu-button").textContent = open ? "✕" : "☰"; $("menu-button").setAttribute("aria-expanded", String(open)); }
+$("menu-button").onclick = () => setMenu(!$("menu").classList.contains("open"));
+// turning the iPad: the canvas takes its new size on the next frame (draw() checks it); redraw now
+for (const name of ["resize", "orientationchange"]) window.addEventListener(name, () => { dirty = true; });
+window.__setView = (dist, tx, tz) => { if (dist > 0) cam.dist = dist; if (tx !== undefined){ cam.target[0] = tx; cam.target[2] = tz; } dirty = true; };   // used by the automated check
+window.__cam = cam; window.__choose = key => choose(key); window.__state = state; window.__show = () => show(); window.__setMenu = open => setMenu(open);
+
+/* ---------- offline copy: a service worker keeps every file of this page, so it also works without wifi ---------- */
+function storeFiles(){
+  const files = [STORE + "/zmetadata.json"];
+  for (const L of site.layers) for (const lv of L.levels) for (const name of lv.chunks) files.push(`${STORE}/${L.key}/${lv.path}/${name}`);
+  return files;
+}
+async function offlineStatus(){
+  if (!("serviceWorker" in navigator) || !window.caches || location.protocol === "file:"){ $("offline").textContent = "Offline copy: not available here (needs the web address)."; return; }
+  const files = storeFiles(); let have = 0;
+  for (const f of files) if (await caches.match(f)) have++;
+  const page = !!(await caches.match("./"));
+  stats.offline = {have, total: files.length, page};
+  if (have === files.length && page){ $("offline").textContent = `Offline copy: ready ✓ (${files.length} files). Works without wifi.`; return; }
+  $("offline").textContent = `Offline copy: saving… ${have} of ${files.length} files`;
+  setTimeout(offlineStatus, 1500);
+}
+
+(async () => {
+  const meta = await getJSON(["zmetadata.json", ".zmetadata"]);
+  site = meta.metadata[".zattrs"]; extent = [site.shape_3m[1] * 3, site.shape_3m[0] * 3];
+  state.date = site.dates[site.dates.length - 1].date;      // newest winter first
+  buildUI(); await prepareGround(byKey("elevation"));
+  homeView();
+  await show(); stats.ready = true; draw();
+  if ("serviceWorker" in navigator && location.protocol !== "file:"){
+    try { await navigator.serviceWorker.register("sw.js", {updateViaCache: "none"}); } catch (e) { console.warn("no offline copy:", e); }
+  }
+  offlineStatus();
+})().catch(fail);
+</script></body></html>
