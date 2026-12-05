@@ -1,6 +1,6 @@
-# Snow depth at Banner Summit · AGU 2026 (H31W)
+# zarrscrape demo · AGU26
 
-Interactive 3D page for the AGU 2026 poster *Toward Scalable SWE Retrieval via Machine Learning: Snow Depth
+Banner Summit snow depth in 3D, streamed from a tiled Zarr store. Interactive page for the AGU 2026 poster *Toward Scalable SWE Retrieval via Machine Learning: Snow Depth
 Estimation From Airborne InSAR* (Anant Gahlaut, Ibrahim Alabi, Hans-Peter Marshall · Boise State University · CryoGARS).
 
 **Live page:** https://anantgahlaut.github.io/snow-depth-agu2026/

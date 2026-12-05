@@ -1,8 +1,8 @@
-// Offline copy of the AGU 2026 Banner Summit page: keeps the page and every tile of the store, so the demo also works with
+// Offline copy of the zarrscrape demo (AGU26 Banner Summit page): keeps the page and every tile of the store, so the demo also works with
 // no wifi. Tiles are served from the copy first; the page itself is asked from the network first (3 s), so a
 // new version of the page shows up when there is a connection.
 // build_agu_page_store.py writes a new VERSION after every rebuild, which replaces the old copy.
-const VERSION = "20261203-135447";
+const VERSION = "20261204-224729";
 const CACHE = "agu2026-" + VERSION;
 const STORE = "banner_summit.zarr";
 
