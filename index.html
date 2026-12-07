@@ -22,6 +22,21 @@ canvas{display:block;width:100%;height:100%;cursor:grab;touch-action:none}canvas
 #fps{right:calc(12px + env(safe-area-inset-right));top:calc(72px + env(safe-area-inset-top));font:12.5px var(--mono);color:var(--accent);padding:5px 8px;text-align:right}
 #fs-button{position:absolute;right:calc(72px + env(safe-area-inset-right));top:calc(12px + env(safe-area-inset-top));width:52px;height:52px;border-radius:8px;font-size:22px;text-align:center;padding:0;background:#081216e0;color:var(--ink);border:1px solid var(--line);z-index:5}
 .row.wrap{flex-wrap:wrap}.row.wrap button{flex:1 0 22%;padding:8px 4px}
+#divider{position:absolute;background:var(--accent);opacity:.55;display:none;pointer-events:none;z-index:2}
+body.split #divider{display:block}
+#topchip2,#legendchip2{display:none}body.split #topchip2,body.split #legendchip2{display:block}
+@media (orientation:landscape){
+  #divider{left:50%;top:0;bottom:0;width:2px;transform:translateX(-1px)}
+  #topchip2{left:calc(50% + 12px);top:calc(12px + env(safe-area-inset-top));max-width:calc(50vw - 150px)}
+  #legendchip2{left:calc(50% + 12px);bottom:calc(12px + env(safe-area-inset-bottom));width:min(300px,calc(50vw - 24px))}
+  body.split #topchip{max-width:calc(50vw - 24px)}body.split #legendchip{width:min(300px,calc(50vw - 24px))}
+}
+@media (orientation:portrait){
+  #divider{top:50%;left:0;right:0;height:2px;transform:translateY(-1px)}
+  #topchip2{left:calc(12px + env(safe-area-inset-left));top:calc(50% + 12px);max-width:calc(100vw - 100px)}
+  #legendchip2{left:calc(12px + env(safe-area-inset-left));bottom:calc(12px + env(safe-area-inset-bottom));width:min(300px,calc(100vw - 24px))}
+  body.split #legendchip{bottom:calc(50% + 12px)}
+}
 #menu-button{position:absolute;right:calc(12px + env(safe-area-inset-right));top:calc(12px + env(safe-area-inset-top));width:52px;height:52px;border-radius:8px;font-size:24px;text-align:center;padding:0;background:#081216e0;color:var(--ink);border:1px solid var(--line);z-index:5}
 #menu{position:fixed;z-index:4;background:var(--panel);border-left:1px solid var(--line);overflow:auto;-webkit-overflow-scrolling:touch;transition:transform .25s ease;
   top:0;right:0;bottom:0;width:min(390px,92vw);transform:translateX(105%);
@@ -53,6 +68,9 @@ p.note{color:var(--muted);font-size:12.5px;margin:8px 0 0}
 <div id="stage"><canvas id="gl"></canvas><div id="pins"></div>
   <div class="chip" id="topchip"><div class="where" id="where">Banner Summit</div><div class="what" id="what">Loading…</div><div class="score" id="score"></div></div>
   <div class="chip" id="legendchip"><div class="ramp" id="ramp"></div><div class="ticks"><span id="lo"></span><span id="unit"></span><span id="hi"></span></div><div class="note" id="legend-note"></div></div>
+  <div id="divider"></div>
+  <div class="chip" id="topchip2"><div class="where" id="where2"></div><div class="what" id="what2"></div><div class="score" id="score2"></div></div>
+  <div class="chip" id="legendchip2"><div class="ramp" id="ramp2"></div><div class="ticks"><span id="lo2"></span><span id="unit2"></span><span id="hi2"></span></div><div class="note" id="legend-note2"></div></div>
   <div class="chip" id="fps">fps</div>
   <div id="err"></div>
 </div>
@@ -62,9 +80,12 @@ p.note{color:var(--muted);font-size:12.5px;margin:8px 0 0}
   <p class="eyebrow">zarrscrape demo · AGU26 · H31W</p>
   <h1 id="title">Banner Summit, Idaho</h1>
   <p class="sub" id="site-note"></p>
+  <h2>Screen</h2><div class="row"><button id="split-off" aria-pressed="true">One map</button><button id="split-on" aria-pressed="false">Two maps, linked</button></div>
   <h2>Winter</h2><div class="row" id="dates"></div>
-  <h2>Map</h2><div class="stack" id="maps"></div>
+  <h2 id="map-title">Map</h2><div class="stack" id="maps"></div>
   <h2>Show</h2><div class="row"><button id="view-depth" aria-pressed="true">Snow depth</button><button id="view-error" aria-pressed="false">Minus LiDAR</button></div>
+  <div id="right-box" hidden><h2>Second map</h2><div class="stack" id="maps2"></div>
+  <h2>Second map shows</h2><div class="row"><button id="view2-depth" aria-pressed="true">Snow depth</button><button id="view2-error" aria-pressed="false">Minus LiDAR</button></div></div>
   <h2>Resolution</h2><div class="row wrap" id="res"></div>
   <p class="note" id="res-note"></p>
   <p class="note" id="model-text"></p>
@@ -162,15 +183,20 @@ const RAMPS = {
   blues: [[247,251,255],[198,219,239],[107,174,214],[33,113,181],[8,48,107]],
   diverging: [[178,24,43],[239,138,98],[247,247,247],[103,169,207],[33,102,172]],   // red = model too shallow, blue = too deep
   terrain: [[58,84,64],[122,140,94],[190,178,134],[226,214,190],[250,250,250]]};
+RAMPS.greys = [[18,20,22],[80,86,90],[150,156,158],[212,216,216],[255,255,255]];
+RAMPS.phase = [[64,0,75],[153,112,171],[247,247,247],[90,174,97],[0,68,27]];
+RAMPS.coherence = [[22,26,38],[52,78,112],[72,140,160],[148,204,186],[236,250,226]];
 const lut = gl.createTexture();
-function setRamp(name){
+function setRamp(name, tex = lut, rampEl = $("ramp")){
   const stops = RAMPS[name] || RAMPS.blues, px = new Uint8Array(256 * 4);
   for (let i = 0; i < 256; i++){ const f = i / 255 * (stops.length - 1), a = Math.floor(f), b = Math.min(a + 1, stops.length - 1), t = f - a;
     for (let k = 0; k < 3; k++) px[i * 4 + k] = Math.round(stops[a][k] * (1 - t) + stops[b][k] * t); px[i * 4 + 3] = 255; }
-  gl.bindTexture(gl.TEXTURE_2D, lut); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 256, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, px);
+  gl.bindTexture(gl.TEXTURE_2D, tex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 256, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, px);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-  $("ramp").style.background = "linear-gradient(90deg," + stops.map(s => `rgb(${s})`).join(",") + ")";
+  rampEl.style.background = "linear-gradient(90deg," + stops.map(s => `rgb(${s})`).join(",") + ")";
 }
+// the two panes of the split view (pane 0 = the only map when not split); both use the one camera, so they move together
+const panes = [{layer: null, range: [0, 1], lut, cur: null, key: null}, {layer: null, range: [0, 1], lut: gl.createTexture(), cur: null, key: null}];
 
 /* ---------- state ---------- */
 let site, extent, layer, range = [0, 1], dirty = true, hMin = 0, hMean = 0, hMax = 0, showPin = true;
@@ -315,11 +341,18 @@ function viewBox(aspect){          // the ground the screen can show, in metres 
 }
 
 /* ---------- choosing tiles ---------- */
-const metresPerPixel = () => 2 * cam.dist * Math.tan(FOV / 2) / Math.max(canvas.clientHeight * devicePixelRatio, 1);   // ground covered by one screen pixel at the target
+const metresPerPixel = () => 2 * cam.dist * Math.tan(FOV / 2) / Math.max(paneCssHeight() * devicePixelRatio, 1);   // ground covered by one screen pixel at the target
 function pickLevel(L, pixelsPerCell){ let best = L.levels.length - 1; const m = metresPerPixel() * pixelsPerCell;
   for (let i = L.levels.length - 1; i >= 0; i--) if (L.levels[i].cell_m >= m) best = i; return best; }
+function paneRects(w, h){       // [x, y from the bottom, width, height] of each pane in drawing-buffer pixels
+  if (!state.split) return [[0, 0, w, h]];
+  if (w >= h){ const half = w / 2 | 0; return [[0, 0, half, h], [half, 0, w - half, h]]; }
+  const half = h / 2 | 0; return [[0, h - half, w, half], [0, 0, w, h - half]];
+}
+const paneAspect = () => { const R = paneRects(canvas.clientWidth, canvas.clientHeight)[0]; return R[2] / Math.max(R[3], 1); };
+const paneCssHeight = () => paneRects(canvas.clientWidth, canvas.clientHeight)[0][3];
 function tilesInView(lv, limit, ring = 0){
-  const box = viewBox(canvas.width / Math.max(canvas.height, 1)), cm = lv.cell_m * CHUNK, have = new Set(lv.chunks), out = [];
+  const box = viewBox(paneAspect()), cm = lv.cell_m * CHUNK, have = new Set(lv.chunks), out = [];
   const tc = (cam.target[0] + extent[0] / 2) / cm, tr = (cam.target[2] + extent[1] / 2) / cm;
   for (let r = Math.floor(box[2] / cm) - ring; r <= Math.floor(box[3] / cm) + ring; r++) for (let c = Math.floor(box[0] / cm) - ring; c <= Math.floor(box[1] / cm) + ring; c++)
     if (have.has(r + "." + c)) out.push({r, c, d: Math.hypot(r + .5 - tr, c + .5 - tc)});
@@ -327,10 +360,13 @@ function tilesInView(lv, limit, ring = 0){
 }
 let groundDraw = [];
 function update(){
-  const i = levelFor(layer), t = levelTex(layer, i), tiles = tilesInView(layer.levels[i], MAX_COLOUR_TILES);
-  for (const q of tiles){ const name = q.r + "." + q.c; if (!t.asked.has(name)){ t.asked.add(name);
-    enqueue(t.path + "/" + name, q.d, d => putChunk(t.tex, t.shape, q.r, q.c, d)); } }
-  stats.level = i; stats.cell = layer.levels[i].cell_m; stats.inView = tiles.length; layer._cur = t;
+  (state.split ? panes : [panes[0]]).forEach((P, n) => {
+    const L = P.layer, i = levelFor(L), t = levelTex(L, i), tiles = tilesInView(L.levels[i], MAX_COLOUR_TILES);
+    for (const q of tiles){ const name = q.r + "." + q.c; if (!t.asked.has(name)){ t.asked.add(name);
+      enqueue(t.path + "/" + name, q.d, d => putChunk(t.tex, t.shape, q.r, q.c, d)); } }
+    P.cur = t; P.cell = L.levels[i].cell_m;
+    if (n === 0){ stats.level = i; stats.cell = P.cell; stats.inView = tiles.length; } else stats.cell2 = P.cell;
+  });
   const g = ground, gi = Math.max(pickLevel(g.E, 2.0), groundFloor(g.E)); groundDraw = []; const t0 = performance.now();
   if (gi < g.baseLevel){
     for (const q of tilesInView(g.E.levels[gi], MAX_GROUND_TILES, 1)){ wantGround(g, gi, q.r, q.c, q.d + 0.25);
@@ -353,29 +389,34 @@ function update(){
 /* ---------- pins: the SNOTEL station and the 3 in-situ points, projected to the screen every frame ---------- */
 let showPoints = true;
 const pinEls = [];
-function pinList(){
+function pinList(side){
   const out = [], s = site.station, D = dateInfo();
   if (showPin && s) out.push({row: s.row_30m, col: s.col_30m, ground: s.elevation_m, cls: "",
     html: `SNOTEL ${s.triplet.split(":")[0]} · ${s.name}<br>${D.snotel_depth_m.toFixed(2)} m snow that day`});
-  if (showPoints && state.model === "points3") D.points3.points.forEach((p, i) =>
+  if (showPoints && side.model === "points3") D.points3.points.forEach((p, i) =>
     out.push({row: p.row_30m, col: p.col_30m, ground: p.elevation_m, cls: "point", html: `point ${i + 1} · ${p.depth_m.toFixed(2)} m`}));
   return out;
 }
-function placePins(M){
-  const list = coarseGrid ? pinList() : [];
+function placePins(Ms, rects, w, h){
+  const list = [];
+  if (coarseGrid) rects.forEach((R, n) => { for (const p of pinList(n === 0 ? state : state.right)) list.push({...p, n, M: Ms[n], R}); });
   while (pinEls.length < list.length){ const e = document.createElement("div"); e.innerHTML = '<div class="tag"></div><div class="stem"></div><div class="dot"></div>'; $("pins").appendChild(e); pinEls.push(e); }
-  stats.pins = [];
+  stats.pins = []; stats.pins2 = [];
+  const cw = canvas.clientWidth, ch = canvas.clientHeight;
   pinEls.forEach((e, i) => {
     const p = list[i]; if (!p){ e.hidden = true; return; }
     e.className = "pin " + p.cls; e.firstChild.innerHTML = p.html;
     const G = coarseGrid, xm = (p.col + 0.5) * site.cell_m, zm = (p.row + 0.5) * site.cell_m;
-    const h = G.h[Math.min(G.H - 1, Math.floor(zm / G.cell)) * G.W + Math.min(G.W - 1, Math.floor(xm / G.cell))], ground_m = h === h ? h : p.ground;
+    const hh = G.h[Math.min(G.H - 1, Math.floor(zm / G.cell)) * G.W + Math.min(G.W - 1, Math.floor(xm / G.cell))], ground_m = hh === hh ? hh : p.ground;
     const v = [xm - extent[0] / 2, (ground_m - hMin) * EXAG, zm - extent[1] / 2, 1];
-    const clip = [0, 0, 0, 0]; for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) clip[r] += M[k * 4 + r] * v[k];
+    const clip = [0, 0, 0, 0]; for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) clip[r] += p.M[k * 4 + r] * v[k];
     if (clip[3] <= 0){ e.hidden = true; return; }
-    const x = (clip[0] / clip[3] + 1) / 2 * canvas.clientWidth, y = (1 - clip[1] / clip[3]) / 2 * canvas.clientHeight;
-    const inside = x > -50 && y > -50 && x < canvas.clientWidth + 50 && y < canvas.clientHeight + 50;
-    e.hidden = !inside; e.style.left = x + "px"; e.style.top = y + "px"; if (inside) stats.pins.push({cls: p.cls, x, y});
+    const gx = p.R[0] + (clip[0] / clip[3] + 1) / 2 * p.R[2], gy = p.R[1] + (clip[1] / clip[3] + 1) / 2 * p.R[3];
+    const x = gx / w * cw, y = (1 - gy / h) * ch;
+    const x0 = p.R[0] / w * cw, x1 = (p.R[0] + p.R[2]) / w * cw, y0 = (1 - (p.R[1] + p.R[3]) / h) * ch, y1 = (1 - p.R[1] / h) * ch;
+    const inside = x > x0 && x < x1 && y > y0 + 20 && y < y1 + 30;
+    e.hidden = !inside; e.style.left = x + "px"; e.style.top = y + "px";
+    if (inside) (p.n === 0 ? stats.pins : stats.pins2).push({cls: p.cls, x, y});
   });
   stats.pin = stats.pins.find(p => p.cls === "") || null;
 }
@@ -386,7 +427,8 @@ function frameMark(){ const now = performance.now(); frames.push(now); if (spin)
 setInterval(() => {
   const now = performance.now(); while (frames.length && frames[0] < now - 1000) frames.shift();
   if (spin || now < holdUntil) return;      // keep the spin test result on screen for a few seconds
-  const res = stats.cell ? ` · ${stats.cell} m · ${state.res === "auto" ? "auto" : "fixed"}` : "";
+  const cells = state.split && stats.cell2 && stats.cell2 !== stats.cell ? `${stats.cell} | ${stats.cell2}` : stats.cell;
+  const res = stats.cell ? ` · ${cells} m · ${state.res === "auto" ? "auto" : "fixed"}` : "";
   if (frames.length > 1){ lastFps = frames.length; $("fps").textContent = `${frames.length} fps${res}`; }
   else $("fps").textContent = (lastFps ? `${lastFps} fps · idle` : "idle") + res;
   stats.fps = frames.length; }, 250);
@@ -408,80 +450,111 @@ function draw(){
   const w = canvas.clientWidth * ratio | 0, h = canvas.clientHeight * ratio | 0;
   if (canvas.width !== w || canvas.height !== h){ canvas.width = w; canvas.height = h; dirty = true; }
   if (spin){ if (performance.now() < spin.until){ cam.yaw -= 0.012; dirty = true; } else { finishSpin(); moved(); } }
-  if (!dirty || !ground || !layer || !layer._coarse) return; dirty = false;
+  const ready = P => P.layer && P.layer._coarse;
+  if (!dirty || !ground || !ready(panes[0]) || (state.split && !ready(panes[1]))) return; dirty = false;
   frameMark();
   gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0);
   update();
   gl.viewport(0, 0, w, h); gl.clearColor(0.031, 0.071, 0.086, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.enable(gl.DEPTH_TEST);
-  const M = mvp(w / Math.max(h, 1));
-  gl.useProgram(prog); gl.uniformMatrix4fv(U.uMVP, false, M);
+  gl.useProgram(prog);
   const bind = (unit, tex, loc) => { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, tex); gl.uniform1i(loc, unit); };
-  const cur = layer._cur, co = layer._coarse, uv = t => [extent[0] / (t.shape[1] * t.level.cell_m), extent[1] / (t.shape[0] * t.level.cell_m)];
-  bind(0, cur.tex, U.uCur); bind(1, co.tex, U.uCoarse); bind(2, lut, U.uLut); bind(3, cover, U.uCover); gl.activeTexture(gl.TEXTURE0);
-  gl.uniform2f(U.uCurSize, cur.shape[1], cur.shape[0]); gl.uniform2f(U.uCoarseSize, co.shape[1], co.shape[0]);
-  gl.uniform2fv(U.uCurUV, uv(cur)); gl.uniform2fv(U.uCoarseUV, uv(co)); gl.uniform2fv(U.uCoverUV, ground._coverUV);
-  gl.uniform1f(U.uScale, layer.scale_factor); gl.uniform1f(U.uOffset, layer.add_offset); gl.uniform1f(U.uLo, range[0]); gl.uniform1f(U.uHi, range[1]);
-  gl.uniform3fv(U.uSun, norm([-0.55, 0.62, -0.55]));
-  gl.uniform1i(U.uBase, 1); if (ground.base){ gl.bindVertexArray(ground.base.vao); gl.drawElements(gl.TRIANGLES, ground.base.count, gl.UNSIGNED_INT, 0); }
-  gl.uniform1i(U.uBase, 0); for (const q of groundDraw){ gl.bindVertexArray(q.m.vao); gl.drawElements(gl.TRIANGLES, q.m.count, gl.UNSIGNED_INT, 0); }
+  const uv = t => [extent[0] / (t.shape[1] * t.level.cell_m), extent[1] / (t.shape[0] * t.level.cell_m)];
+  const rects = paneRects(w, h), Ms = [];
+  rects.forEach((R, n) => {
+    const P = panes[n], L = P.layer, cur = P.cur, co = L._coarse;
+    gl.viewport(R[0], R[1], R[2], R[3]);
+    const M = mvp(R[2] / Math.max(R[3], 1)); Ms.push(M);
+    gl.uniformMatrix4fv(U.uMVP, false, M);
+    bind(0, cur.tex, U.uCur); bind(1, co.tex, U.uCoarse); bind(2, P.lut, U.uLut); bind(3, cover, U.uCover); gl.activeTexture(gl.TEXTURE0);
+    gl.uniform2f(U.uCurSize, cur.shape[1], cur.shape[0]); gl.uniform2f(U.uCoarseSize, co.shape[1], co.shape[0]);
+    gl.uniform2fv(U.uCurUV, uv(cur)); gl.uniform2fv(U.uCoarseUV, uv(co)); gl.uniform2fv(U.uCoverUV, ground._coverUV);
+    gl.uniform1f(U.uScale, L.scale_factor); gl.uniform1f(U.uOffset, L.add_offset); gl.uniform1f(U.uLo, P.range[0]); gl.uniform1f(U.uHi, P.range[1]);
+    gl.uniform3fv(U.uSun, norm([-0.55, 0.62, -0.55]));
+    gl.uniform1i(U.uBase, 1); if (ground.base){ gl.bindVertexArray(ground.base.vao); gl.drawElements(gl.TRIANGLES, ground.base.count, gl.UNSIGNED_INT, 0); }
+    gl.uniform1i(U.uBase, 0); for (const q of groundDraw){ gl.bindVertexArray(q.m.vao); gl.drawElements(gl.TRIANGLES, q.m.count, gl.UNSIGNED_INT, 0); }
+  });
+  gl.viewport(0, 0, w, h);
   gl.bindVertexArray(null);
-  placePins(M);
+  placePins(Ms, rects, w, h);
   if (meshesWaiting){ meshesWaiting = false; dirty = true; }
-  $("status").textContent = `${layer.label} · ${stats.cell} m cells · ${stats.fetched} tiles · ${(stats.bytes / 1e6).toFixed(1)} MB`;
+  $("status").textContent = `${panes[0].layer.label} · ${stats.cell} m cells · ${stats.fetched} tiles · ${(stats.bytes / 1e6).toFixed(1)} MB`;
 }
 
 /* ---------- what is shown: winter x map x (snow depth or minus LiDAR) ---------- */
-const state = {date: null, model: "points3", view: "depth", res: "auto"};
+const state = {date: null, model: "points3", view: "depth", res: "auto", split: false, right: {model: "radar_phase", view: "depth"}};
 const SHORT = {terrain: "terrain only", snotel: "+ SNOTEL", points3: "+ 3 points"};
+const RADAR = [["radar_phase", "UAVSAR phase change"], ["radar_amplitude", "UAVSAR amplitude"], ["radar_coherence", "UAVSAR coherence"]];
 const dateInfo = () => site.dates.find(d => d.date === state.date);
 const signed = v => (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v).toFixed(2);
 const pct = v => (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v).toFixed(0) + "%";
-function layerKey(){
-  if (state.model === "lidar") return "lidar_" + state.date;
-  if (state.model === "elevation") return "elevation";
-  return (state.view === "error" ? "error_" : "rf_") + state.model + "_" + state.date;
+function layerKey(side){
+  if (side.model === "lidar") return "lidar_" + state.date;
+  if (side.model === "elevation") return "elevation";
+  if (side.model.startsWith("radar_")) return side.model + "_" + state.date;
+  return (side.view === "error" ? "error_" : "rf_") + side.model + "_" + state.date;
 }
-let current = null, chooseSeq = 0;
-async function choose(key){
-  const mine = ++chooseSeq;                 // if another choice is made while this one is loading, the newer one wins
+let current = null;
+const chooseSeq = [0, 0];
+async function choosePane(n, key){
+  const mine = ++chooseSeq[n];               // if another choice is made while this one is loading, the newer one wins
   const L = byKey(key); if (!L) throw new Error("no layer " + key);
   const g = await prepareGround(byKey("elevation"));
   if (!L._coarse) L._coarse = await loadWholeLevel(L, L.levels.length - 1);
-  if (mine !== chooseSeq) return;
-  current = key; layer = L; ground = g; setRamp(L.cmap);
-  range = sharedRange(L);
-  $("lo").textContent = L.cmap === "diverging" ? signed(range[0]) : range[0].toFixed(L.cmap === "terrain" ? 0 : 2);
-  $("hi").textContent = L.cmap === "diverging" ? signed(range[1]) : range[1].toFixed(L.cmap === "terrain" ? 0 : 2);
-  $("unit").textContent = L.units;
-  $("legend-note").textContent = L.cmap === "diverging" ? "Prediction minus LiDAR. Blue: too much snow. Red: too little. White: right."
-    : L.cmap === "terrain" ? "Elevation of the 30 m cells." : "Snow depth. LiDAR and all three models share this scale.";
-  refreshUI();
-  dirty = true;
+  if (mine !== chooseSeq[n]) return;
+  const P = panes[n], suffix = n === 0 ? "" : "2";
+  P.key = key; P.layer = L; ground = g; P.range = sharedRange(L);
+  setRamp(L.cmap, P.lut, $("ramp" + suffix));
+  const fmt = v => L.cmap === "diverging" || L.band === "phase" ? signed(v) : v.toFixed(L.cmap === "terrain" ? 0 : L.band === "amplitude" ? 1 : 2);
+  $("lo" + suffix).textContent = fmt(P.range[0]); $("hi" + suffix).textContent = fmt(P.range[1]); $("unit" + suffix).textContent = L.units;
+  $("legend-note" + suffix).textContent = legendNote(L);
+  if (n === 0){ layer = L; range = P.range; current = key; }
+  refreshUI(); dirty = true;
+}
+function legendNote(L){
+  if (L.cmap === "diverging") return "Prediction minus LiDAR. Blue: too much snow. Red: too little. White: right.";
+  if (L.cmap === "terrain") return "Elevation.";
+  if (L.band === "phase") return "Phase change between the two radar flights (60 m). It follows the snow ADDED between flights, not the total depth.";
+  if (L.band === "amplitude") return "Radar brightness, first flight (60 m).";
+  if (L.band === "coherence") return "How alike the two radar flights are (60 m). Phase can only be trusted where this is high.";
+  return "Snow depth. LiDAR and all three models share this scale.";
 }
 function sharedRange(L){        // one colour scale per winter and kind of layer, so LiDAR and the models can be compared by eye
   if (L.cmap === "diverging"){ const m = Math.max(...site.layers.filter(l => l.kind === "error" && l.date === state.date).map(l => Math.max(Math.abs(l.p2), Math.abs(l.p98)))); return [-m, m]; }
   if (L.cmap === "terrain"){ const e = byKey("elevation"); return [e.p2, e.p98]; }
+  if (L.kind === "radar"){ if (L.band === "phase"){ const m = Math.max(Math.abs(L.p2), Math.abs(L.p98)); return [-m, m]; } if (L.band === "coherence") return [0, 1]; return [L.p2, L.p98]; }
   const d = byKey("lidar_" + state.date); return [d.p2, d.p98];
 }
-const show = () => choose(layerKey());
+const show = () => Promise.all([choosePane(0, layerKey(state)), state.split ? choosePane(1, layerKey(state.right)) : Promise.resolve()]);
+function chip(side){            // title and score line of one pane
+  const D = dateInfo(), M = site.models.find(m => m.model === side.model);
+  if (M){ const s = D.scores[side.model];
+    return {what: M.label + (side.view === "error" ? " · minus LiDAR" : ""),
+            score: `<span>RMSE</span> ${s.rmse_m.toFixed(2)} m · <span>bias</span> ${signed(s.bias_m)} m · <span>volume</span> ${pct(s.volume_error_pct)} · <span>corr</span> ${s.correlation.toFixed(2)}`}; }
+  if (side.model === "lidar") return {what: "LiDAR snow depth (measured)", score: `<span>site mean</span> ${D.lidar_mean_m.toFixed(2)} m · <span>SNOTEL that day</span> ${D.snotel_depth_m.toFixed(2)} m`};
+  const R = RADAR.find(r => r[0] === side.model);
+  if (R){ const p = D.radar.pair.split("_").map(s => new Date(s.slice(0, 4) + "-" + s.slice(4, 6) + "-" + s.slice(6) + "T12:00:00Z").toLocaleDateString("en-GB", {day: "numeric", month: "short", timeZone: "UTC"}));
+    return {what: R[1], score: `<span>flights</span> ${p[0]} → ${p[1]} · <span>LiDAR</span> ${D.label}`}; }
+  return {what: "Elevation", score: ""};
+}
 function refreshUI(){
-  const D = dateInfo(), M = site.models.find(m => m.model === state.model);
+  const D = dateInfo(), M = site.models.find(m => m.model === state.model), M2 = site.models.find(m => m.model === state.right.model);
+  document.body.classList.toggle("split", state.split);
+  $("split-off").setAttribute("aria-pressed", String(!state.split)); $("split-on").setAttribute("aria-pressed", String(state.split));
+  $("right-box").hidden = !state.split; $("map-title").textContent = state.split ? "First map" : "Map";
   for (const b of document.querySelectorAll("[data-date]")) b.setAttribute("aria-pressed", String(b.dataset.date === state.date));
   for (const b of document.querySelectorAll("[data-model]")) b.setAttribute("aria-pressed", String(b.dataset.model === state.model));
+  for (const b of document.querySelectorAll("[data-right]")) b.setAttribute("aria-pressed", String(b.dataset.right === state.right.model));
   $("view-depth").disabled = $("view-error").disabled = !M;
   $("view-depth").setAttribute("aria-pressed", String(!M || state.view === "depth"));
   $("view-error").setAttribute("aria-pressed", String(!!M && state.view === "error"));
-  $("where").textContent = `${site.site_label} · ${D.label}`;
-  if (M){
-    const s = D.scores[state.model];
-    $("what").textContent = M.label + (state.view === "error" ? " · minus LiDAR" : "");
-    $("score").innerHTML = `<span>RMSE</span> ${s.rmse_m.toFixed(2)} m · <span>bias</span> ${signed(s.bias_m)} m · <span>volume</span> ${pct(s.volume_error_pct)} · <span>corr</span> ${s.correlation.toFixed(2)}`;
-    $("model-text").textContent = M.text;
-  } else if (state.model === "lidar"){
-    $("what").textContent = "LiDAR snow depth (measured)";
-    $("score").innerHTML = `<span>site mean</span> ${D.lidar_mean_m.toFixed(2)} m · <span>SNOTEL that day</span> ${D.snotel_depth_m.toFixed(2)} m`;
-    $("model-text").textContent = "Airborne LiDAR snow depth averaged to 30 m: what every model is scored against.";
-  } else { $("what").textContent = "Elevation"; $("score").textContent = ""; $("model-text").textContent = ""; }
+  $("view2-depth").disabled = $("view2-error").disabled = !M2;
+  $("view2-depth").setAttribute("aria-pressed", String(!M2 || state.right.view === "depth"));
+  $("view2-error").setAttribute("aria-pressed", String(!!M2 && state.right.view === "error"));
+  $("where").textContent = `${site.site_label} · ${D.label}`; $("where2").textContent = `${site.site_label} · ${D.label}`;
+  const c1 = chip(state), c2 = chip(state.right);
+  $("what").textContent = c1.what; $("score").innerHTML = c1.score; $("what2").textContent = c2.what; $("score2").innerHTML = c2.score;
+  $("model-text").textContent = M ? M.text : state.model === "lidar" ? "Airborne LiDAR snow depth averaged to 30 m: what every model is scored against."
+    : state.model.startsWith("radar_") ? `UAVSAR L-band, the pair that spans the LiDAR flight. Shown from 60 m: the 30 m table holds a random 4 of every 5 cells per pair, so each 60 m cell is the mean of its cells with data.` : "";
   $("score-title").textContent = `Scores · ${D.label} · whole site`;
   let rows = "<tr><th>forest</th><th>RMSE m</th><th>bias m</th><th>vol</th><th>corr</th></tr>";
   for (const m of site.models){ const s = D.scores[m.model];
@@ -490,7 +563,7 @@ function refreshUI(){
   const P = D.points3;
   $("points-note").textContent = `3 points: one LiDAR cell in each of 3 elevation bands. The map shows a typical draw `
     + `(the median of 100 random draws scores RMSE ${P.median_of_100_draws_rmse_m.toFixed(2)} m on cells away from the points).`;
-  $("points-toggle").disabled = state.model !== "points3";
+  $("points-toggle").disabled = state.model !== "points3" && !(state.split && state.right.model === "points3");
   resolutionButtons();
   dirty = true;
 }
@@ -501,11 +574,17 @@ function makeButton(text, data, onclick){
 function buildUI(){
   $("site-note").textContent = site.note;
   for (const D of site.dates) $("dates").appendChild(makeButton(D.label, {date: D.date}, async () => { state.date = D.date; await show(); }));
-  $("maps").appendChild(makeButton("LiDAR snow depth (measured)", {model: "lidar"}, async () => { state.model = "lidar"; await show(); }));
-  for (const M of site.models) $("maps").appendChild(makeButton(M.label, {model: M.model}, async () => { state.model = M.model; await show(); }));
-  $("maps").appendChild(makeButton("Elevation", {model: "elevation"}, async () => { state.model = "elevation"; await show(); }));
+  const all = [["lidar", "LiDAR snow depth (measured)"], ...site.models.map(M => [M.model, M.label]), ...RADAR, ["elevation", "Elevation"]];
+  for (const [model, label] of all){
+    $("maps").appendChild(makeButton(label, {model}, async () => { state.model = model; await show(); }));
+    $("maps2").appendChild(makeButton(label, {right: model}, async () => { state.right.model = model; await show(); }));
+  }
   $("view-depth").onclick = () => { state.view = "depth"; show().catch(fail); };
   $("view-error").onclick = () => { state.view = "error"; show().catch(fail); };
+  $("view2-depth").onclick = () => { state.right.view = "depth"; show().catch(fail); };
+  $("view2-error").onclick = () => { state.right.view = "error"; show().catch(fail); };
+  $("split-off").onclick = () => { state.split = false; show().then(() => { if (!touched) homeView(); }).catch(fail); };
+  $("split-on").onclick = () => { state.split = true; show().then(() => { if (!touched) homeView(); }).catch(fail); };
 }
 
 /* ---------- resolution: automatic (finer when zoomed in) or one fixed cell size ---------- */
@@ -548,7 +627,7 @@ function findDataBox(){        // the box around the cells that hold data (the g
 }
 function homeView(){
   if (!dataBox) dataBox = findDataBox();
-  const aspect = canvas.clientWidth / Math.max(canvas.clientHeight, 1), half = Math.min(FOV / 2, Math.atan(Math.tan(FOV / 2) * aspect));
+  const aspect = paneAspect(), half = Math.min(FOV / 2, Math.atan(Math.tan(FOV / 2) * aspect));
   cam.yaw = 0.65; cam.pitch = 0.78; cam.target = [dataBox.cx, (hMean - hMin) * EXAG, dataBox.cz];
   cam.dist = 0.5 * Math.hypot(dataBox.w, dataBox.d) / Math.sin(half) * 0.78;
   touched = false; dirty = true;
@@ -602,7 +681,7 @@ function setupFullScreen(){
     if (on) (document.exitFullscreen || document.webkitExitFullscreen).call(document); else enter.call(el); };
 }
 window.__setView = (dist, tx, tz) => { if (dist > 0) cam.dist = dist; if (tx !== undefined){ cam.target[0] = tx; cam.target[2] = tz; } dirty = true; };   // used by the automated check
-window.__cam = cam; window.__choose = key => choose(key); window.__state = state; window.__show = () => show(); window.__setMenu = open => setMenu(open);
+window.__cam = cam; window.__choose = key => choosePane(0, key); window.__state = state; window.__show = () => show(); window.__setMenu = open => setMenu(open);
 
 /* ---------- offline copy: a service worker keeps every file of this page, so it also works without wifi ---------- */
 function storeFiles(){
