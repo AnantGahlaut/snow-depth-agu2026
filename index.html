@@ -84,6 +84,11 @@ p.note{color:var(--muted);font-size:12.5px;margin:8px 0 0}
   <h2>Winter</h2><div class="row" id="dates"></div>
   <h2 id="map-title">Map</h2><div class="stack" id="maps"></div>
   <h2>Show</h2><div class="row"><button id="view-depth" aria-pressed="true">Snow depth</button><button id="view-error" aria-pressed="false">Minus LiDAR</button></div>
+  <div id="live-box" hidden><h2>Your in-situ points</h2>
+  <p class="note">Tap the map to add a point: it reads the LiDAR depth there, like a perfect probe. The forest already knows the pattern (where snow is deeper or shallower than the site's average); the points only set how deep this site is and how fast its snow grows with height. Nothing is retrained.</p>
+  <div class="row wrap" style="margin-top:6px"><button id="live-bands">3 in bands (random)</button><button id="live-same">3 at one elevation (random)</button></div>
+  <div class="row" style="margin-top:6px"><button id="live-undo">Undo</button><button id="live-clear">Clear</button><button id="live-tap" aria-pressed="true">Tap adds point</button></div>
+  <p class="note" id="live-list"></p></div>
   <div id="right-box" hidden><h2>Second map</h2><div class="stack" id="maps2"></div>
   <h2>Second map shows</h2><div class="row"><button id="view2-depth" aria-pressed="true">Snow depth</button><button id="view2-error" aria-pressed="false">Minus LiDAR</button></div></div>
   <h2>Resolution</h2><div class="row wrap" id="res"></div>
@@ -410,6 +415,8 @@ function pinList(side){
   const out = [], s = site.station, D = dateInfo();
   if (showPin && s) out.push({row: s.row_30m, col: s.col_30m, ground: s.elevation_m, cls: "",
     html: `SNOTEL ${s.triplet.split(":")[0]} · ${s.name}<br>${D.snotel_depth_m.toFixed(2)} m snow that day`});
+  if (side.model === "live") (livePoints[state.date] || []).forEach((p, i) =>
+    out.push({row: p.row, col: p.col, ground: 0, cls: "point", html: `${i + 1} · ${p.depth.toFixed(2)} m`}));
   if (showPoints && side.model === "points3") D.points3.points.forEach((p, i) =>
     out.push({row: p.row_30m, col: p.col_30m, ground: p.elevation_m, cls: "point", html: `point ${i + 1} · ${p.depth_m.toFixed(2)} m`}));
   return out;
@@ -501,6 +508,7 @@ function draw(){
 const state = {date: null, model: "points3", view: "depth", res: "auto", split: false, right: {model: "radar_phase", view: "depth"}};
 const SHORT = {terrain: "terrain only", snotel: "+ SNOTEL", points3: "+ 3 points"};
 const RADAR = [["radar_phase", "UAVSAR phase change"], ["radar_amplitude", "UAVSAR amplitude"], ["radar_coherence", "UAVSAR coherence"]];
+const LIVE_LABEL = "Forest + your points (tap the map)";
 const dateInfo = () => site.dates.find(d => d.date === state.date);
 const signed = v => (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v).toFixed(2);
 const pct = v => (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v).toFixed(0) + "%";
@@ -508,13 +516,14 @@ function layerKey(side){
   if (side.model === "lidar") return "lidar_" + state.date;
   if (side.model === "elevation") return "elevation";
   if (side.model.startsWith("radar_")) return side.model + "_" + state.date;
+  if (side.model === "live") return "live_" + (side.view === "error" ? "error" : "depth") + "_" + state.date;
   return (side.view === "error" ? "error_" : "rf_") + side.model + "_" + state.date;
 }
 let current = null;
 const chooseSeq = [0, 0];
 async function choosePane(n, key){
   const mine = ++chooseSeq[n];               // if another choice is made while this one is loading, the newer one wins
-  const L = byKey(key); if (!L) throw new Error("no layer " + key);
+  const L = key.startsWith("live_") ? await liveLayer(key) : byKey(key); if (!L) throw new Error("no layer " + key);
   if (!L._coarse) L._coarse = await loadWholeLevel(L, L.levels.length - 1);
   if (mine !== chooseSeq[n]) return;
   const P = panes[n], suffix = n === 0 ? "" : "2";
@@ -547,6 +556,10 @@ function chip(side){            // title and score line of one pane
   if (M){ const s = D.scores[side.model];
     return {what: M.label + (side.view === "error" ? " · minus LiDAR" : ""),
             score: `<span>RMSE</span> ${s.rmse_m.toFixed(2)} m · <span>bias</span> ${signed(s.bias_m)} m · <span>volume</span> ${pct(s.volume_error_pct)} · <span>corr</span> ${s.correlation.toFixed(2)}`}; }
+  if (side.model === "live"){ const f = liveFits[state.date], pts = livePoints[state.date] || [];
+    return {what: "Forest + your points" + (side.view === "error" ? " · minus LiDAR" : ""),
+            score: f ? `<span>RMSE</span> ${f.rmse.toFixed(2)} m · <span>bias</span> ${signed(f.bias)} m · <span>volume</span> ${pct(f.vol)} · <span>corr</span> ${f.corr.toFixed(2)}<br><span>points</span> ${pts.length} · <span>elevation bands covered</span> ${f.bands} of 3`
+                     : "<span>tap the map, or open the menu for random points</span>"}; }
   if (side.model === "lidar") return {what: "LiDAR snow depth (measured)", score: `<span>site mean</span> ${D.lidar_mean_m.toFixed(2)} m · <span>SNOTEL that day</span> ${D.snotel_depth_m.toFixed(2)} m`};
   const R = RADAR.find(r => r[0] === side.model);
   if (R){ const p = D.radar.pair.split("_").map(s => new Date(s.slice(0, 4) + "-" + s.slice(4, 6) + "-" + s.slice(6) + "T12:00:00Z").toLocaleDateString("en-GB", {day: "numeric", month: "short", timeZone: "UTC"}));
@@ -561,12 +574,13 @@ function refreshUI(){
   for (const b of document.querySelectorAll("[data-date]")) b.setAttribute("aria-pressed", String(b.dataset.date === state.date));
   for (const b of document.querySelectorAll("[data-model]")) b.setAttribute("aria-pressed", String(b.dataset.model === state.model));
   for (const b of document.querySelectorAll("[data-right]")) b.setAttribute("aria-pressed", String(b.dataset.right === state.right.model));
-  $("view-depth").disabled = $("view-error").disabled = !M;
-  $("view-depth").setAttribute("aria-pressed", String(!M || state.view === "depth"));
-  $("view-error").setAttribute("aria-pressed", String(!!M && state.view === "error"));
-  $("view2-depth").disabled = $("view2-error").disabled = !M2;
-  $("view2-depth").setAttribute("aria-pressed", String(!M2 || state.right.view === "depth"));
-  $("view2-error").setAttribute("aria-pressed", String(!!M2 && state.right.view === "error"));
+  const hasError = side => !!site.models.find(m => m.model === side.model) || side.model === "live";
+  $("view-depth").disabled = $("view-error").disabled = !hasError(state);
+  $("view-depth").setAttribute("aria-pressed", String(!hasError(state) || state.view === "depth"));
+  $("view-error").setAttribute("aria-pressed", String(hasError(state) && state.view === "error"));
+  $("view2-depth").disabled = $("view2-error").disabled = !hasError(state.right);
+  $("view2-depth").setAttribute("aria-pressed", String(!hasError(state.right) || state.right.view === "depth"));
+  $("view2-error").setAttribute("aria-pressed", String(hasError(state.right) && state.right.view === "error"));
   $("where").textContent = `${site.site_label} · ${D.label}`; $("where2").textContent = `${site.site_label} · ${D.label}`;
   const c1 = chip(state), c2 = chip(state.right);
   $("what").textContent = c1.what; $("score").innerHTML = c1.score; $("what2").textContent = c2.what; $("score2").innerHTML = c2.score;
@@ -581,6 +595,11 @@ function refreshUI(){
   $("points-note").textContent = `3 points: one LiDAR cell in each of 3 elevation bands. The map shows a typical draw `
     + `(the median of 100 random draws scores RMSE ${P.median_of_100_draws_rmse_m.toFixed(2)} m on cells away from the points).`;
   $("points-toggle").disabled = state.model !== "points3" && !(state.split && state.right.model === "points3");
+  const liveOn = state.model === "live" || (state.split && state.right.model === "live");
+  $("live-box").hidden = !liveOn;
+  if (liveOn){ const pts = livePoints[state.date] || [], S = insitu.get(state.date);
+    $("live-list").textContent = pts.length ? pts.map((p, i) => `${i + 1}: ${p.depth.toFixed(2)} m at ${S ? Math.round(site.dates.find(d => d.date === state.date).insitu.median_elevation_m + 1000 * S.x[p.idx]) : "?"} m elevation`).join(" · ") : "No points yet."; }
+  $("live-tap").setAttribute("aria-pressed", String(tapAdds));
   resolutionButtons();
   dirty = true;
 }
@@ -591,7 +610,7 @@ function makeButton(text, data, onclick){
 function buildUI(){
   $("site-note").textContent = site.note;
   for (const D of site.dates) $("dates").appendChild(makeButton(D.label, {date: D.date}, async () => { state.date = D.date; await show(); }));
-  const all = [["lidar", "LiDAR snow depth (measured)"], ...site.models.map(M => [M.model, M.label]), ...RADAR, ["elevation", "Elevation"]];
+  const all = [["lidar", "LiDAR snow depth (measured)"], ...site.models.map(M => [M.model, M.label]), ["live", LIVE_LABEL], ...RADAR, ["elevation", "Elevation"]];
   for (const [model, label] of all){
     $("maps").appendChild(makeButton(label, {model}, async () => { state.model = model; await show(); }));
     $("maps2").appendChild(makeButton(label, {right: model}, async () => { state.right.model = model; await show(); }));
@@ -600,9 +619,107 @@ function buildUI(){
   $("view-error").onclick = () => { state.view = "error"; show().catch(fail); };
   $("view2-depth").onclick = () => { state.right.view = "depth"; show().catch(fail); };
   $("view2-error").onclick = () => { state.right.view = "error"; show().catch(fail); };
+  $("live-bands").onclick = () => randomPoints("bands").catch(fail);
+  $("live-same").onclick = () => randomPoints("same").catch(fail);
+  $("live-undo").onclick = () => { (livePoints[state.date] || []).pop(); refreshLive(); };
+  $("live-clear").onclick = () => { livePoints[state.date] = []; refreshLive(); };
+  $("live-tap").onclick = () => { tapAdds = !tapAdds; refreshUI(); };
   $("split-off").onclick = () => { state.split = false; show().then(() => { if (!touched) homeView(); }).catch(fail); };
   $("split-on").onclick = () => { state.split = true; show().then(() => { if (!touched) homeView(); }).catch(fail); };
 }
+
+/* ---------- your in-situ points: the 3-point method run live in the page (no forest is retrained) ---------- */
+// per cell: g = the forest's log depth relative to the site, x = height above the site's median elevation (km), LiDAR depth.
+// each point j gives a gap r_j = log(depth_j) - g_j; fit r = a + b x (b pulled toward 0 by the ridge lambda, as in the
+// notebook); prediction = exp(g + a + b x) for every cell; scores over every cell, like the other maps
+const insitu = new Map(), livePoints = {}, liveFits = {}, liveLayers = new Map();
+let tapAdds = true;
+async function loadInsitu(date){
+  if (insitu.has(date)) return insitu.get(date);
+  const I = site.dates.find(d => d.date === date).insitu, r = await fetch(STORE + "/" + I.file);
+  if (!r.ok) throw new Error("in-situ file: HTTP " + r.status);
+  const all = new Float32Array(await new Response((await r.blob()).stream().pipeThrough(new DecompressionStream("deflate"))).arrayBuffer());
+  const n = I.shape[0] * I.shape[1], g = all.subarray(0, n), x = all.subarray(n, 2 * n), lidar = all.subarray(2 * n, 3 * n), valid = [];
+  for (let i = 0; i < n; i++) if (g[i] === g[i] && x[i] === x[i] && lidar[i] === lidar[i]) valid.push(i);
+  const xs = Float32Array.from(valid, i => x[i]).sort(), q = f => xs[Math.min(xs.length - 1, Math.floor(f * xs.length))];
+  const S = {g, x, lidar, n, W: I.shape[1], H: I.shape[0], lambda: I.ridge_lambda, valid: Int32Array.from(valid), xs, cuts: [q(1 / 3), q(2 / 3)]};
+  insitu.set(date, S); return S;
+}
+const bandOf = (S, x) => x < S.cuts[0] ? 0 : x < S.cuts[1] ? 1 : 2;      // 3 equal-area elevation bands
+function fitLive(date){
+  const S = insitu.get(date), pts = livePoints[date] || [];
+  if (!S || !pts.length){ liveFits[date] = null; return null; }
+  let n = 0, sx = 0, sxx = 0, sr = 0, sxr = 0;
+  for (const p of pts){ const xi = S.x[p.idx], r = Math.log(Math.max(p.depth, 0.01)) - S.g[p.idx]; n++; sx += xi; sxx += xi * xi; sr += r; sxr += xi * r; }
+  const d = sxx + S.lambda, det = n * d - sx * sx, a = (sr * d - sx * sxr) / det, b = (n * sxr - sx * sr) / det;
+  const pred = new Float32Array(S.n).fill(NaN); let m = 0, se = 0, sum = 0, sp = 0, sl = 0, spp = 0, sll = 0, spl = 0;
+  for (const i of S.valid){ const p = Math.exp(S.g[i] + a + b * S.x[i]), l = S.lidar[i], e = p - l; pred[i] = p; m++; se += e * e; sum += e; sp += p; sl += l; spp += p * p; sll += l * l; spl += p * l; }
+  const fit = {a, b, pred, rmse: Math.sqrt(se / m), bias: sum / m, vol: 100 * (sp - sl) / sl, corr: (m * spl - sp * sl) / Math.sqrt((m * spp - sp * sp) * (m * sll - sl * sl)),
+               bands: new Set(pts.map(p => bandOf(S, S.x[p.idx]))).size};
+  liveFits[date] = fit; stats.live = {points: pts.length, rmse: fit.rmse, bias: fit.bias, vol: fit.vol, a, b, bands: fit.bands}; return fit;
+}
+async function liveLayer(key){
+  const [, kind, date] = key.split("_"), S = await loadInsitu(date);
+  let L = liveLayers.get(key);
+  if (!L){ L = {key, label: "Forest + your points", units: "m", cmap: kind === "error" ? "diverging" : "blues", kind: kind === "error" ? "error" : "prediction",
+                date, live: kind, scale_factor: 0.001, add_offset: 0, levels: [{path: "0", cell_m: site.cell_m, shape: [S.H, S.W], chunks: []}]};
+           L._coarse = levelTex(L, 0); liveLayers.set(key, L); }
+  fitLive(date); uploadLive(L); return L;
+}
+function uploadLive(L){
+  const S = insitu.get(L.date), f = liveFits[L.date], t = levelTex(L, 0), q = new Int16Array(S.n).fill(FILL);
+  if (f) for (const i of S.valid){ const v = L.live === "error" ? f.pred[i] - S.lidar[i] : f.pred[i]; q[i] = Math.max(FILL + 2, Math.min(32767, Math.round(v / L.scale_factor))); }
+  gl.bindTexture(gl.TEXTURE_2D, t.tex); gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0);
+  gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, S.W, S.H, gl.RED_INTEGER, gl.SHORT, q); dirty = true;
+}
+function refreshLive(){
+  fitLive(state.date);
+  for (const L of liveLayers.values()) if (L.date === state.date) uploadLive(L);
+  refreshUI();
+}
+function addPoint(idx){
+  const S = insitu.get(state.date); if (!S || !(S.g[idx] === S.g[idx])) return false;
+  (livePoints[state.date] = livePoints[state.date] || []).push({idx, row: Math.floor(idx / S.W), col: idx % S.W, depth: S.lidar[idx]});
+  refreshLive(); return true;
+}
+async function randomPoints(how){
+  const S = await loadInsitu(state.date), pick = list => list[Math.floor(Math.random() * list.length)];
+  const chosen = [];
+  if (how === "bands") for (let band = 0; band < 3; band++){ const inBand = []; for (const i of S.valid) if (bandOf(S, S.x[i]) === band) inBand.push(i); chosen.push(pick(inBand)); }
+  else { const centre = 0.025 + Math.random() * 0.95, lo = S.xs[Math.floor((centre - 0.025) * S.xs.length)], hi = S.xs[Math.min(S.xs.length - 1, Math.floor((centre + 0.025) * S.xs.length))];
+         const inWindow = []; for (const i of S.valid) if (S.x[i] >= lo && S.x[i] <= hi) inWindow.push(i);
+         for (let k = 0; k < 3; k++) chosen.push(pick(inWindow)); }
+  livePoints[state.date] = [];
+  for (const idx of chosen) livePoints[state.date].push({idx, row: Math.floor(idx / S.W), col: idx % S.W, depth: S.lidar[idx]});
+  refreshLive();
+}
+// tap -> the 30 m cell under the finger: march along the ray through that screen point until it meets the ground
+function pickCell(clientX, clientY){
+  const box = canvas.getBoundingClientRect(), cx = clientX - box.left, cy = clientY - box.top;
+  const rects = paneRects(canvas.clientWidth, canvas.clientHeight);
+  let n = 0; rects.forEach((R, k) => { const top = canvas.clientHeight - R[1] - R[3]; if (cx >= R[0] && cx < R[0] + R[2] && cy >= top && cy < top + R[3]) n = k; });
+  const R = rects[n], top = canvas.clientHeight - R[1] - R[3], ndcX = (cx - R[0]) / R[2] * 2 - 1, ndcY = 1 - (cy - top) / R[3] * 2;
+  const {eye, f, r, u} = basis(), th = Math.tan(FOV / 2), aspect = R[2] / R[3], G = coarseGrid;
+  const d = norm([f[0] + r[0] * ndcX * th * aspect + u[0] * ndcY * th, f[1] + r[1] * ndcX * th * aspect + u[1] * ndcY * th, f[2] + r[2] * ndcX * th * aspect + u[2] * ndcY * th]);
+  const step = G.cell / 3, far = cam.dist * 6 + 5000;
+  for (let t = step; t < far; t += step){
+    const x = eye[0] + d[0] * t + extent[0] / 2, z = eye[2] + d[2] * t + extent[1] / 2, y = eye[1] + d[1] * t;
+    if (y < -50) break;
+    if (x < 0 || z < 0 || x >= extent[0] || z >= extent[1]) continue;
+    const h = G.h[Math.min(G.H - 1, Math.floor(z / G.cell)) * G.W + Math.min(G.W - 1, Math.floor(x / G.cell))];
+    if (h === h && y <= (h - hMin) * EXAG){ const row = Math.floor(z / site.cell_m), col = Math.floor(x / site.cell_m); return {pane: n, row, col}; }
+  }
+  return null;
+}
+function tapped(clientX, clientY){
+  if (!tapAdds) return;
+  const hit = pickCell(clientX, clientY); if (!hit) return;
+  const side = hit.pane === 0 ? state : state.right; if (side.model !== "live") return;
+  const S = insitu.get(state.date); if (!S) return;
+  addPoint(hit.row * S.W + hit.col);
+}
+window.__setLivePoints = (date, cells) => { const S = insitu.get(date); livePoints[date] = cells.map(([row, col]) => ({idx: row * S.W + col, row, col, depth: S.lidar[row * S.W + col]})); refreshLive(); return stats.live; };
+window.__tap = (x, y) => tapped(x, y);
 
 /* ---------- resolution: automatic (finer when zoomed in) or one fixed cell size ---------- */
 function levelFor(L){
@@ -659,14 +776,17 @@ function zoom(factor){ cam.dist = Math.min(Math.max(extent[0], extent[1]) * 3, M
 function fingers(){ const [a, b] = [...pointers.values()];
   return {x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.hypot(b.x - a.x, b.y - a.y), angle: Math.atan2(b.y - a.y, b.x - a.x)}; }
 canvas.addEventListener("contextmenu", e => e.preventDefault());
+let tapStart = null;
 canvas.addEventListener("pointerdown", e => {
   touched = true;
+  tapStart = pointers.size === 0 ? {id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now()} : null;
   canvas.setPointerCapture(e.pointerId); pointers.set(e.pointerId, {x: e.clientX, y: e.clientY});
   mouseMove = e.pointerType === "mouse" && (e.button === 2 || e.shiftKey);
   twoLast = pointers.size >= 2 ? fingers() : null; });
 canvas.addEventListener("pointermove", e => {
   const p = pointers.get(e.pointerId); if (!p) return;
   const dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY;
+  if (tapStart && Math.hypot(e.clientX - tapStart.x, e.clientY - tapStart.y) > 8) tapStart = null;
   moved();
   if (pointers.size === 1){ if (mouseMove) pan(dx, dy); else orbit(dx, dy); }
   else { const now = fingers();
@@ -676,7 +796,9 @@ canvas.addEventListener("pointermove", e => {
       cam.yaw += turn; }
     twoLast = now; }
   dirty = true; });
-const lift = e => { moved(); pointers.delete(e.pointerId); twoLast = pointers.size >= 2 ? fingers() : null; };
+const lift = e => { moved();
+  if (e.type === "pointerup" && tapStart && tapStart.id === e.pointerId && pointers.size === 1 && performance.now() - tapStart.t < 450) tapped(e.clientX, e.clientY);
+  tapStart = null; pointers.delete(e.pointerId); twoLast = pointers.size >= 2 ? fingers() : null; };
 canvas.addEventListener("pointerup", lift); canvas.addEventListener("pointercancel", lift);
 canvas.addEventListener("wheel", e => { e.preventDefault(); touched = true; moved(); zoom(Math.exp(e.deltaY * 0.0012)); dirty = true; }, {passive: false});
 for (const name of ["gesturestart", "gesturechange", "gestureend"]) document.addEventListener(name, e => e.preventDefault());   // Safari's own page pinch-zoom
@@ -703,6 +825,7 @@ window.__cam = cam; window.__choose = key => choosePane(0, key); window.__state 
 function storeFiles(){
   const files = [STORE + "/zmetadata.json"];
   for (const L of site.layers) for (const lv of L.levels) for (const name of lv.chunks) files.push(`${STORE}/${L.key}/${lv.path}/${name}`);
+  for (const D of site.dates) if (D.insitu) files.push(`${STORE}/${D.insitu.file}`);
   return files;
 }
 async function offlineStatus(){
