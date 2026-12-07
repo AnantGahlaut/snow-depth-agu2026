@@ -19,7 +19,10 @@ canvas{display:block;width:100%;height:100%;cursor:grab;touch-action:none}canvas
 #legendchip{left:calc(12px + env(safe-area-inset-left));bottom:calc(12px + env(safe-area-inset-bottom));width:min(300px,calc(100vw - 24px))}
 .ramp{height:12px;border:1px solid var(--line);border-radius:2px}.ticks{display:flex;justify-content:space-between;font:12px var(--mono);color:var(--muted);margin-top:3px}
 #legendchip .note{font-size:12px;color:var(--muted);margin-top:3px}
-#fps{right:calc(12px + env(safe-area-inset-right));top:calc(72px + env(safe-area-inset-top));font:12.5px var(--mono);color:var(--accent);padding:5px 8px;text-align:right}
+#fps,#fps2{right:calc(12px + env(safe-area-inset-right));bottom:calc(12px + env(safe-area-inset-bottom));font:12.5px var(--mono);color:var(--accent);padding:5px 8px;text-align:right}
+#fps2{display:none}body.split #fps2{display:block}
+@media (orientation:landscape){body.split #fps{right:calc(50% + 12px)}}
+@media (orientation:portrait){body.split #fps{bottom:calc(50% + 12px)}}
 #fs-button{position:absolute;right:calc(72px + env(safe-area-inset-right));top:calc(12px + env(safe-area-inset-top));width:52px;height:52px;border-radius:8px;font-size:22px;text-align:center;padding:0;background:#081216e0;color:var(--ink);border:1px solid var(--line);z-index:5}
 .row.wrap{flex-wrap:wrap}.row.wrap button{flex:1 0 22%;padding:8px 4px}
 #divider{position:absolute;background:var(--accent);opacity:.55;display:none;pointer-events:none;z-index:2}
@@ -72,6 +75,7 @@ p.note{color:var(--muted);font-size:12.5px;margin:8px 0 0}
   <div class="chip" id="topchip2"><div class="where" id="where2"></div><div class="what" id="what2"></div><div class="score" id="score2"></div></div>
   <div class="chip" id="legendchip2"><div class="ramp" id="ramp2"></div><div class="ticks"><span id="lo2"></span><span id="unit2"></span><span id="hi2"></span></div><div class="note" id="legend-note2"></div></div>
   <div class="chip" id="fps">fps</div>
+  <div class="chip" id="fps2"></div>
   <div id="err"></div>
 </div>
 <button id="fs-button" aria-label="Full screen" hidden>⛶</button>
@@ -455,10 +459,11 @@ function frameMark(){ const now = performance.now(); frames.push(now); if (spin)
 setInterval(() => {
   const now = performance.now(); while (frames.length && frames[0] < now - 1000) frames.shift();
   if (spin || now < holdUntil) return;      // keep the spin test result on screen for a few seconds
-  const cells = state.split && stats.cell2 && stats.cell2 !== stats.cell ? `${stats.cell} | ${stats.cell2}` : stats.cell;
-  const res = stats.cell ? ` · colour ${cells} m · terrain ${stats.groundCell} m · ${state.res === "auto" ? "auto" : "fixed"}` : "";
-  if (frames.length > 1){ lastFps = frames.length; $("fps").textContent = `${frames.length} fps${res}`; }
-  else $("fps").textContent = (lastFps ? `${lastFps} fps · idle` : "idle") + res;
+  const mode = state.res === "auto" ? "auto" : "fixed", res = cell => cell ? ` · colour ${cell} m · terrain ${stats.groundCell} m · ${mode}` : "";
+  const rate = frames.length > 1 ? `${frames.length} fps` : (lastFps ? `${lastFps} fps · idle` : "idle");
+  if (frames.length > 1) lastFps = frames.length;
+  $("fps").textContent = rate + res(stats.cell);
+  $("fps2").textContent = state.split ? rate + res(stats.cell2) : "";
   stats.fps = frames.length; }, 250);
 function startSpin(){ setMenu(false); spin = {until: performance.now() + 5000, times: []}; $("fps").textContent = "spin test…"; dirty = true; }
 function finishSpin(){
