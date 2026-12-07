@@ -2,21 +2,21 @@
 // no wifi. Tiles are served from the copy first; the page itself is asked from the network first (3 s), so a
 // new version of the page shows up when there is a connection.
 // build_agu_page_store.py writes a new VERSION after every rebuild, which replaces the old copy.
-const VERSION = "20261206-200324";
+const VERSION = "20261206-201643";
 const CACHE = "agu2026-" + VERSION;
 const STORE = "banner_summit.zarr";
 
 async function saveEverything() {
   const cache = await caches.open(CACHE);
-  const description = await fetch(STORE + "/zmetadata.json", {cache: "no-store"});
+  const description = await fetch(`${STORE}/zmetadata.json?v=${VERSION}`, {cache: "no-store"});
   if (!description.ok) throw new Error("no store description");
   const meta = await description.clone().json();
-  await cache.put(STORE + "/zmetadata.json", description);
+  await cache.put(`${STORE}/zmetadata.json?v=${VERSION}`, description);
   const files = ["./"];
   for (const layer of meta.metadata[".zattrs"].layers)
     for (const level of layer.levels)
-      for (const name of level.chunks) files.push(`${STORE}/${layer.key}/${level.path}/${name}`);
-  for (const date of meta.metadata[".zattrs"].dates || []) if (date.insitu) files.push(`${STORE}/${date.insitu.file}`);
+      for (const name of level.chunks) files.push(`${STORE}/${layer.key}/${level.path}/${name}?v=${VERSION}`);
+  for (const date of meta.metadata[".zattrs"].dates || []) if (date.insitu) files.push(`${STORE}/${date.insitu.file}?v=${VERSION}`);
   // in small batches, so one failed file does not lose the rest; missing files are filled in when viewed
   for (let i = 0; i < files.length; i += 20) {
     const batch = files.slice(i, i + 20);

@@ -109,6 +109,10 @@ p.note{color:var(--muted);font-size:12.5px;margin:8px 0 0}
 <script>
 "use strict";
 const STORE = new URLSearchParams(location.search).get("store") || "banner_summit.zarr";
+// the store build this page was made for (build_agu_page_store.py stamps it). Every store request carries it, so a saved
+// copy of an older store can never be mixed with this page
+const STORE_BUILD = "20261206-201643";
+const versioned = path => `${STORE}/${path}?v=${STORE_BUILD}`;
 const CHUNK = 256, FILL = -32768, PENDING = -32767, EXAG = 2.0, FOV = 40 * Math.PI / 180;
 const MAX_COLOUR_TILES = 96, MAX_GROUND_TILES = 64, KEEP_GROUND_MESHES = 130;
 // smoothness: build at most MESH_BUDGET_MS of ground tiles per frame (the rest next frame), terrain at
@@ -121,11 +125,11 @@ window.__tiles = stats;
 const fail = e => { stats.errors++; $("err").textContent += (e && e.message || e) + "\n"; console.error(e); };
 
 async function getJSON(names) {
-  for (const n of names) { try { const r = await fetch(STORE + "/" + n); if (r.ok) return await r.json(); } catch (e) {} }
+  for (const n of names) { try { const r = await fetch(versioned(n), {cache: "no-store"}); if (r.ok) return await r.json(); } catch (e) {} }
   throw new Error("Could not read the store description from " + STORE);
 }
 async function getChunk(path) {
-  const r = await fetch(STORE + "/" + path);
+  const r = await fetch(versioned(path));
   if (!r.ok) throw new Error("tile " + path + ": HTTP " + r.status);
   const blob = await r.blob();
   stats.bytes += blob.size; stats.fetched++;
@@ -636,7 +640,7 @@ const insitu = new Map(), livePoints = {}, liveFits = {}, liveLayers = new Map()
 let tapAdds = true;
 async function loadInsitu(date){
   if (insitu.has(date)) return insitu.get(date);
-  const I = site.dates.find(d => d.date === date).insitu, r = await fetch(STORE + "/" + I.file);
+  const I = site.dates.find(d => d.date === date).insitu, r = await fetch(versioned(I.file));
   if (!r.ok) throw new Error("in-situ file: HTTP " + r.status);
   const all = new Float32Array(await new Response((await r.blob()).stream().pipeThrough(new DecompressionStream("deflate"))).arrayBuffer());
   const n = I.shape[0] * I.shape[1], g = all.subarray(0, n), x = all.subarray(n, 2 * n), lidar = all.subarray(2 * n, 3 * n), valid = [];
@@ -823,9 +827,9 @@ window.__cam = cam; window.__choose = key => choosePane(0, key); window.__state 
 
 /* ---------- offline copy: a service worker keeps every file of this page, so it also works without wifi ---------- */
 function storeFiles(){
-  const files = [STORE + "/zmetadata.json"];
-  for (const L of site.layers) for (const lv of L.levels) for (const name of lv.chunks) files.push(`${STORE}/${L.key}/${lv.path}/${name}`);
-  for (const D of site.dates) if (D.insitu) files.push(`${STORE}/${D.insitu.file}`);
+  const files = [versioned("zmetadata.json")];
+  for (const L of site.layers) for (const lv of L.levels) for (const name of lv.chunks) files.push(versioned(`${L.key}/${lv.path}/${name}`));
+  for (const D of site.dates) if (D.insitu) files.push(versioned(D.insitu.file));
   return files;
 }
 async function offlineStatus(){
@@ -842,6 +846,13 @@ async function offlineStatus(){
 (async () => {
   const meta = await getJSON(["zmetadata.json", ".zmetadata"]);
   site = meta.metadata[".zattrs"]; extent = [site.shape_3m[1] * 3, site.shape_3m[0] * 3];
+  // the store on the server is a different build than this page (an old saved page, or a half-finished update):
+  // drop every saved copy and reload once
+  if (site.build && STORE_BUILD !== "dev" && site.build !== STORE_BUILD && !sessionStorage.getItem("reloaded-" + site.build)){
+    sessionStorage.setItem("reloaded-" + site.build, "1"); $("what").textContent = "Updating…";
+    if (window.caches) for (const name of await caches.keys()) await caches.delete(name);
+    location.reload(); return;
+  }
   state.date = site.dates[site.dates.length - 1].date;      // newest winter first
   buildUI(); await prepareGround(byKey("elevation_30m")); await prepareGround(byKey("elevation"));
   homeView();
