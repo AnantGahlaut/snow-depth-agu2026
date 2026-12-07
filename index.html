@@ -106,9 +106,9 @@ p.note{color:var(--muted);font-size:12.5px;margin:8px 0 0}
 const STORE = new URLSearchParams(location.search).get("store") || "banner_summit.zarr";
 const CHUNK = 256, FILL = -32768, PENDING = -32767, EXAG = 2.0, FOV = 40 * Math.PI / 180;
 const MAX_COLOUR_TILES = 96, MAX_GROUND_TILES = 64, KEEP_GROUND_MESHES = 130;
-// smoothness: build at most MESH_BUDGET_MS of ground tiles per frame (the rest next frame), ground no finer than
-// GROUND_MIN_CELL_M (colours can still be 3 m), and fewer pixels while the map is moving (sharp again when it stops)
-const MESH_BUDGET_MS = 8, GROUND_MIN_CELL_M = 6, MOVING_PIXEL_RATIO = 1.25;
+// smoothness: build at most MESH_BUDGET_MS of ground tiles per frame (the rest next frame), terrain at
+// the colours' cell size (3 m colours get 3 m terrain), and fewer pixels while the map is moving (sharp again when it stops)
+const MESH_BUDGET_MS = 8, MOVING_PIXEL_RATIO = 1.25;
 let meshesWaiting = false, lastMove = 0, sharpenTimer = 0;
 const $ = id => document.getElementById(id);
 const stats = {fetched: 0, bytes: 0, pending: 0, level: null, cell: null, inView: 0, errors: 0, ready: false, groundCell: null, groundTiles: 0, offline: null};
@@ -263,21 +263,35 @@ function buildMesh(get, nx, nz, cell, ox, oz, skirt){     // skirt: null, or whi
 }
 function freeMesh(m){ if (!m) return; gl.deleteVertexArray(m.vao); gl.deleteBuffer(m.vb); gl.deleteBuffer(m.ib); }
 
-// The ground is the elevation pyramid (3 m when zoomed in); the colour layers are 30 m, LiDAR 2021 down to 3 m.
+// Two grounds at the colour layers' cell sizes: elevation (3 / 6 / 15 / 30 / 60 / 99 m) and elevation_30m (30 / 60 / 120 / 240 m).
 const grounds = new Map(); let ground = null, coarseGrid = null;
 const cover = gl.createTexture();
-async function prepareGround(E){
-  let g = grounds.get(E.key); if (g) return g;
-  let bi = E.levels.length - 1; for (let i = E.levels.length - 1; i >= 0; i--) if (Math.max(...E.levels[i].shape) <= 720) bi = i;   // finest level small enough for one whole-site mesh
-  const lv = E.levels[bi], W = lv.shape[1], Hh = lv.shape[0], h = new Float32Array(W * Hh).fill(NaN);
+async function levelHeights(E, i){      // one whole level of a ground layer as metres (NaN = no data)
+  const lv = E.levels[i], W = lv.shape[1], Hh = lv.shape[0], h = new Float32Array(W * Hh).fill(NaN);
   await Promise.all(lv.chunks.map(async name => { const [r, c] = name.split(".").map(Number), d = await getChunk(E.key + "/" + lv.path + "/" + name);
     for (let y = 0; y < CHUNK && r * CHUNK + y < Hh; y++) for (let x = 0; x < CHUNK && c * CHUNK + x < W; x++){
       const q = d[y * CHUNK + x]; if (q !== FILL) h[(r * CHUNK + y) * W + c * CHUNK + x] = q * E.scale_factor + E.add_offset; } }));
-  if (!grounds.size){ let lo = Infinity, hi = -Infinity, sum = 0, n = 0; for (const q of h) if (q === q){ lo = Math.min(lo, q); hi = Math.max(hi, q); sum += q; n++; } hMin = lo; hMax = hi; hMean = sum / n; coarseGrid = {h, W, H: Hh, cell: lv.cell_m}; }
-  g = {E, baseLevel: bi, base: buildMesh((x, z) => h[z * W + x], W, Hh, lv.cell_m, 0, 0, null), heights: new Map(), asked: new Set(), meshes: new Map(), stale: new Set(), _coverUV: [1, 1],
-       have: E.levels.map(l => new Set(l.chunks))};
-  grounds.set(E.key, g); return g;
+  return {h, W, H: Hh, cell: lv.cell_m};
 }
+const groundLoading = new Map();
+function prepareGround(E){
+  if (grounds.has(E.key)) return Promise.resolve(grounds.get(E.key));
+  if (!groundLoading.has(E.key)) groundLoading.set(E.key, (async () => {
+    let bi = E.levels.length - 1; for (let i = E.levels.length - 1; i >= 0; i--) if (Math.max(...E.levels[i].shape) <= 720) bi = i;   // finest level small enough for one whole-site mesh
+    const levels = []; for (let i = bi; i < E.levels.length; i++) levels.push(i);
+    const grids = await Promise.all(levels.map(i => levelHeights(E, i)));
+    const first = grids[0];
+    if (!grounds.size){ let lo = Infinity, hi = -Infinity, sum = 0, n = 0; for (const q of first.h) if (q === q){ lo = Math.min(lo, q); hi = Math.max(hi, q); sum += q; n++; } hMin = lo; hMax = hi; hMean = sum / n; coarseGrid = first; }
+    const bases = new Map(); levels.forEach((i, k) => { const G = grids[k]; bases.set(i, buildMesh((x, z) => G.h[z * G.W + x], G.W, G.H, G.cell, 0, 0, null)); });
+    const g = {E, baseLevel: bi, bases, base: bases.get(bi), drawBase: bases.get(bi), heights: new Map(), asked: new Set(), meshes: new Map(), stale: new Set(), _coverUV: [1, 1],
+         have: E.levels.map(l => new Set(l.chunks))};
+    grounds.set(E.key, g); return g;
+  })());
+  return groundLoading.get(E.key);
+}
+// the ground that matches the colours: the 3 m set when a map on screen has cells finer than 30 m, else the 30 m set
+const needsFineGround = L => L && L.levels.some(lv => lv.cell_m < 30);
+const groundKey = () => (state.split ? panes : [panes[0]]).some(P => needsFineGround(P.layer)) ? "elevation" : "elevation_30m";
 function groundTile(g, i, r, c){            // build (or rebuild) the mesh of one ground tile from the heights we hold
   const lv = g.E.levels[i], id = i + "/" + r + "." + c, own = g.heights.get(id); if (!own) return;
   const W = lv.shape[1], Hh = lv.shape[0], at = (rr, cc) => g.heights.get(i + "/" + rr + "." + cc);
@@ -367,7 +381,9 @@ function update(){
     P.cur = t; P.cell = L.levels[i].cell_m;
     if (n === 0){ stats.level = i; stats.cell = P.cell; stats.inView = tiles.length; } else stats.cell2 = P.cell;
   });
-  const g = ground, gi = Math.max(pickLevel(g.E, 2.0), groundFloor(g.E)); groundDraw = []; const t0 = performance.now();
+  const g = ground, want = Math.min(...(state.split ? panes : [panes[0]]).map(P => P.cell));
+  let gi = 0, gap = Infinity; g.E.levels.forEach((lv, i) => { const d = Math.abs(Math.log(lv.cell_m / want)); if (d < gap - 1e-9){ gap = d; gi = i; } });
+  groundDraw = []; const t0 = performance.now();
   if (gi < g.baseLevel){
     for (const q of tilesInView(g.E.levels[gi], MAX_GROUND_TILES, 1)){ wantGround(g, gi, q.r, q.c, q.d + 0.25);
       const id = gi + "/" + q.r + "." + q.c;
@@ -383,7 +399,8 @@ function update(){
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   g._coverUV = [extent[0] / (cols * CHUNK * lv.cell_m), extent[1] / (rows * CHUNK * lv.cell_m)];
   stats.groundTiles = groundDraw.length;
-  stats.groundCell = groundDraw.length ? g.E.levels[gi].cell_m : g.E.levels[g.baseLevel].cell_m;
+  g.drawBase = g.bases.get(Math.max(gi, g.baseLevel)) || g.base;
+  stats.groundCell = g.E.levels[gi].cell_m;
 }
 
 /* ---------- pins: the SNOTEL station and the 3 in-situ points, projected to the screen every frame ---------- */
@@ -428,7 +445,7 @@ setInterval(() => {
   const now = performance.now(); while (frames.length && frames[0] < now - 1000) frames.shift();
   if (spin || now < holdUntil) return;      // keep the spin test result on screen for a few seconds
   const cells = state.split && stats.cell2 && stats.cell2 !== stats.cell ? `${stats.cell} | ${stats.cell2}` : stats.cell;
-  const res = stats.cell ? ` · ${cells} m · ${state.res === "auto" ? "auto" : "fixed"}` : "";
+  const res = stats.cell ? ` · colour ${cells} m · terrain ${stats.groundCell} m · ${state.res === "auto" ? "auto" : "fixed"}` : "";
   if (frames.length > 1){ lastFps = frames.length; $("fps").textContent = `${frames.length} fps${res}`; }
   else $("fps").textContent = (lastFps ? `${lastFps} fps · idle` : "idle") + res;
   stats.fps = frames.length; }, 250);
@@ -470,7 +487,7 @@ function draw(){
     gl.uniform2fv(U.uCurUV, uv(cur)); gl.uniform2fv(U.uCoarseUV, uv(co)); gl.uniform2fv(U.uCoverUV, ground._coverUV);
     gl.uniform1f(U.uScale, L.scale_factor); gl.uniform1f(U.uOffset, L.add_offset); gl.uniform1f(U.uLo, P.range[0]); gl.uniform1f(U.uHi, P.range[1]);
     gl.uniform3fv(U.uSun, norm([-0.55, 0.62, -0.55]));
-    gl.uniform1i(U.uBase, 1); if (ground.base){ gl.bindVertexArray(ground.base.vao); gl.drawElements(gl.TRIANGLES, ground.base.count, gl.UNSIGNED_INT, 0); }
+    gl.uniform1i(U.uBase, 1); if (ground.drawBase){ gl.bindVertexArray(ground.drawBase.vao); gl.drawElements(gl.TRIANGLES, ground.drawBase.count, gl.UNSIGNED_INT, 0); }
     gl.uniform1i(U.uBase, 0); for (const q of groundDraw){ gl.bindVertexArray(q.m.vao); gl.drawElements(gl.TRIANGLES, q.m.count, gl.UNSIGNED_INT, 0); }
   });
   gl.viewport(0, 0, w, h);
@@ -498,11 +515,11 @@ const chooseSeq = [0, 0];
 async function choosePane(n, key){
   const mine = ++chooseSeq[n];               // if another choice is made while this one is loading, the newer one wins
   const L = byKey(key); if (!L) throw new Error("no layer " + key);
-  const g = await prepareGround(byKey("elevation"));
   if (!L._coarse) L._coarse = await loadWholeLevel(L, L.levels.length - 1);
   if (mine !== chooseSeq[n]) return;
   const P = panes[n], suffix = n === 0 ? "" : "2";
-  P.key = key; P.layer = L; ground = g; P.range = sharedRange(L);
+  P.key = key; P.layer = L; P.range = sharedRange(L);
+  ground = await prepareGround(byKey(groundKey()));
   setRamp(L.cmap, P.lut, $("ramp" + suffix));
   const fmt = v => L.cmap === "diverging" || L.band === "phase" ? signed(v) : v.toFixed(L.cmap === "terrain" ? 0 : L.band === "amplitude" ? 1 : 2);
   $("lo" + suffix).textContent = fmt(P.range[0]); $("hi" + suffix).textContent = fmt(P.range[1]); $("unit" + suffix).textContent = L.units;
@@ -610,7 +627,6 @@ function resolutionButtons(){
     + (layer.kind === "lidar" && layer.levels.length < 5 ? " (3 m LiDAR exists for 15 Mar 2021.)" : "");
 }
 
-const groundFloor = E => { const i = E.levels.findIndex(l => l.cell_m >= GROUND_MIN_CELL_M); return i < 0 ? 0 : i; };
 const moving = () => pointers.size > 0 || !!spin || performance.now() - lastMove < 250;
 function moved(){ lastMove = performance.now(); clearTimeout(sharpenTimer); sharpenTimer = setTimeout(() => { dirty = true; }, 300); }
 
@@ -704,7 +720,7 @@ async function offlineStatus(){
   const meta = await getJSON(["zmetadata.json", ".zmetadata"]);
   site = meta.metadata[".zattrs"]; extent = [site.shape_3m[1] * 3, site.shape_3m[0] * 3];
   state.date = site.dates[site.dates.length - 1].date;      // newest winter first
-  buildUI(); await prepareGround(byKey("elevation"));
+  buildUI(); await prepareGround(byKey("elevation_30m")); await prepareGround(byKey("elevation"));
   homeView();
   await show(); stats.ready = true; draw();
   setupFullScreen();
